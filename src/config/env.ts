@@ -1,0 +1,41 @@
+import dotenv from "dotenv";
+import { z } from "zod";
+
+dotenv.config();
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(5000),
+  CLIENT_ORIGIN: z.string().url().default("http://localhost:3000"),
+  API_PUBLIC_URL: z.string().url().default("http://localhost:5000"),
+  BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),
+  BETTER_AUTH_SECRET: z
+    .string()
+    .min(16, "BETTER_AUTH_SECRET must be at least 16 characters")
+    .default("dev_pulsebridge_bd_secret_key_change_in_production_32chars"),
+  MONGODB_URI: z.string().min(1).default("mongodb://127.0.0.1:27017"),
+  MONGODB_DB_NAME: z.string().min(1).default("pulsebridge_bd"),
+  IMGBB_API_KEY: z.string().optional().default(""),
+  AI_PROVIDER: z.enum(["none", "gemini", "openai"]).default("none"),
+  GEMINI_API_KEY: z.string().optional().default(""),
+  OPENAI_API_KEY: z.string().optional().default(""),
+  PAYMENT_PROVIDER: z.enum(["sslcommerz", "stripe"]).default("sslcommerz"),
+  SSLCOMMERZ_STORE_ID: z.string().optional().default(""),
+  SSLCOMMERZ_STORE_PASSWORD: z.string().optional().default(""),
+  SSLCOMMERZ_IS_LIVE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  CONTACT_PHONE: z.string().default("+880-1700-000000"),
+  CONTACT_EMAIL: z.string().email().default("support@pulsebridgebd.org"),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+const parsed = envSchema.safeParse(process.env);
+if (!parsed.success) {
+  console.error("Invalid environment configuration:", parsed.error.flatten().fieldErrors);
+  throw new Error("Environment validation failed");
+}
+
+export const env: Env = parsed.data;
