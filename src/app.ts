@@ -1,0 +1,73 @@
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import { pinoHttp } from "pino-http";
+import { toNodeHandler } from "better-auth/node";
+import { env } from "./config/env.js";
+import { checkDatabaseHealth } from "./database/mongodb.js";
+import { getAuth } from "./modules/auth/auth.js";
+import { usersRouter } from "./modules/users/users.routes.js";
+import { donationsRouter } from "./modules/donations/donations.routes.js";
+import { donorsRouter } from "./modules/donors/donors.routes.js";
+import { fundingRouter } from "./modules/funding/funding.routes.js";
+import { chatbotRouter } from "./modules/chatbot/chatbot.routes.js";
+import { contactRouter } from "./modules/contact/contact.routes.js";
+import { apiRateLimiter, authRateLimiter } from "./middlewares/rateLimiter.js";
+import { errorHandler } from "./middlewares/errorHandler.js";
+
+export function createApp() {
+  const app = express();
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: env.CLIENT_ORIGIN,
+      credentials: true,
+      methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+    })
+  );
+
+  if (env.NODE_ENV !== "test") {
+    app.use(pinoHttp());
+  }
+
+  // Health check
+  app.get("/api/health", async (_req, res) => {
+    const dbHealthy = await checkDatabaseHealth();
+    res.status(dbHealthy ? 200 : 503).json({
+      success: dbHealthy,
+      data: {
+        status: dbHealthy ? "ok" : "degraded",
+        database: dbHealthy ? "connected" : "disconnected",
+        timestamp: new Date().toISOString(),
+      },
+    });
+  });
+
+  // Better Auth handler MUST be mounted before express.json()
+  app.all("/api/auth/*splat", authRateLimiter, toNodeHandler(getAuth()));
+
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ extended: true }));
+  app.use("/api", apiRateLimiter);
+
+  // Business API routes
+  app.use("/api", usersRouter);
+  app.use("/api/donation-requests", donationsRouter);
+  app.use("/api", donorsRouter);
+  app.use("/api/funding", fundingRouter);
+  app.use("/api/chatbot", chatbotRouter);
+  app.use("/api/contact", contactRouter);
+
+  // 404 handler
+  app.use((_req, res) => {
+    res.status(404).json({
+      success: false,
+      error: { code: "NOT_FOUND", message: "API route not found" },
+    });
+  });
+
+  app.use(errorHandler);
+  return app;
+}
