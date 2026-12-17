@@ -348,6 +348,15 @@ router.post(
         createdAt: now,
       });
 
+      await collections.notifications().insertOne({
+        userId: updated.requesterId,
+        type: "request_claimed",
+        title: "Donor Claimed Your Request",
+        message: `${user.name} (${user.bloodGroup}) has accepted your blood donation request for ${updated.recipientName}.`,
+        readAt: null,
+        createdAt: now,
+      });
+
       res.json({ success: true, data: serializeRequest(updated, true) });
     } catch (err) {
       next(err);
@@ -408,6 +417,26 @@ router.patch(
         fromStatus: currentStatus,
         toStatus: nextStatus,
         reason: reason ?? `Status updated to ${nextStatus}`,
+        createdAt: now,
+      });
+
+      // Update donor cooldown tracker when a donation is completed
+      if (nextStatus === "done" && existing.donorId) {
+        const donorFilters: Record<string, unknown>[] = [{ id: existing.donorId }];
+        if (ObjectId.isValid(existing.donorId)) {
+          donorFilters.push({ _id: new ObjectId(existing.donorId) });
+        }
+        await collections
+          .users()
+          .updateOne({ $or: donorFilters }, { $set: { lastDonationDate: now, updatedAt: now } });
+      }
+
+      await collections.notifications().insertOne({
+        userId: existing.requesterId,
+        type: "status_updated",
+        title: `Request Marked ${nextStatus.toUpperCase()}`,
+        message: `Blood donation request for ${existing.recipientName} was updated from ${currentStatus} to ${nextStatus}.`,
+        readAt: null,
         createdAt: now,
       });
 

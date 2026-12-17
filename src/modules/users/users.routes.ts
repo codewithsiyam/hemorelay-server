@@ -239,6 +239,15 @@ router.patch(
         createdAt: new Date(),
       });
 
+      await collections.notifications().insertOne({
+        userId: target.id ?? target._id?.toString() ?? targetId,
+        type: "account_status",
+        title: status === "blocked" ? "Account Blocked" : "Account Unblocked",
+        message: `An administrator changed your account status to ${status}.`,
+        readAt: null,
+        createdAt: new Date(),
+      });
+
       const updated = await users.findOne(buildUserIdFilter(targetId));
       res.json({ success: true, data: updated ? serializeUser(updated) : null });
     } catch (err) {
@@ -280,6 +289,15 @@ router.patch(
         targetType: "user",
         targetId: target.id ?? target._id?.toString() ?? targetId,
         changes: { previousRole: target.role, newRole: role },
+        createdAt: new Date(),
+      });
+
+      await collections.notifications().insertOne({
+        userId: target.id ?? target._id?.toString() ?? targetId,
+        type: "role_updated",
+        title: "Role Updated",
+        message: `An administrator updated your role from ${target.role} to ${role}.`,
+        readAt: null,
         createdAt: new Date(),
       });
 

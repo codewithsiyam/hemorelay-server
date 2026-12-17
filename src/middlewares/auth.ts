@@ -37,6 +37,8 @@ export async function verifyBearerJwt(token: string): Promise<JWTPayload> {
 
 function mapUserDoc(doc: AuthUserDoc): AuthenticatedUser {
   const id = doc.id ?? doc._id?.toString() ?? "";
+  const lastDate = doc.lastDonationDate ? new Date(doc.lastDonationDate) : null;
+  const nextDate = lastDate ? new Date(lastDate.getTime() + 90 * 24 * 60 * 60 * 1000) : null;
   return {
     id,
     email: doc.email,
@@ -46,8 +48,10 @@ function mapUserDoc(doc: AuthUserDoc): AuthenticatedUser {
     avatar: doc.avatar ?? doc.image ?? null,
     bloodGroup: (doc.bloodGroup ?? "O+") as BloodGroup,
     district: doc.district ?? "Dhaka",
-    upazila: doc.upazila ?? "Dhanmondi",
+    upazila: doc.upazila ?? "Savar",
     isAvailable: doc.isAvailable ?? true,
+    lastDonationDate: lastDate ? lastDate.toISOString() : null,
+    nextEligibleDate: nextDate ? nextDate.toISOString() : null,
   };
 }
 

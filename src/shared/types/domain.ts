@@ -19,6 +19,7 @@ export interface AuthUserDoc {
   district: string;
   upazila: string;
   isAvailable?: boolean;
+  lastDonationDate?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -95,6 +96,16 @@ export interface ContactMessageDoc {
   createdAt: Date;
 }
 
+export interface NotificationDoc {
+  _id?: ObjectId;
+  userId: string;
+  type: "request_claimed" | "status_updated" | "role_updated" | "account_status";
+  title: string;
+  message: string;
+  readAt: Date | null;
+  createdAt: Date;
+}
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
@@ -106,4 +117,6 @@ export interface AuthenticatedUser {
   district: string;
   upazila: string;
   isAvailable: boolean;
+  lastDonationDate: string | null;
+  nextEligibleDate: string | null;
 }

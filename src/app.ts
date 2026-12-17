@@ -12,6 +12,7 @@ import { donorsRouter } from "./modules/donors/donors.routes.js";
 import { fundingRouter } from "./modules/funding/funding.routes.js";
 import { chatbotRouter } from "./modules/chatbot/chatbot.routes.js";
 import { contactRouter } from "./modules/contact/contact.routes.js";
+import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
 import { apiRateLimiter, authRateLimiter } from "./middlewares/rateLimiter.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 
@@ -59,6 +60,7 @@ export function createApp() {
   app.use("/api/funding", fundingRouter);
   app.use("/api/chatbot", chatbotRouter);
   app.use("/api/contact", contactRouter);
+  app.use("/api", notificationsRouter);
 
   // 404 handler
   app.use((_req, res) => {
