@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { BLOOD_GROUPS, DISTRICTS, isValidDistrictUpazila } from "../src/shared/data/bangladesh.js";
+import { getCompatibleDonorGroups } from "../src/shared/data/bloodCompatibility.js";
 
 const app = createApp();
 
@@ -52,5 +53,19 @@ describe("PulseBridge BD API Core Security & Validation", () => {
     const res = await request(app).get("/api/non-existent-route");
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("NOT_FOUND");
+  });
+
+  it("computes medically accurate blood compatibility groups", () => {
+    expect(getCompatibleDonorGroups("O-")).toEqual(["O-"]);
+    expect(getCompatibleDonorGroups("AB+").length).toBe(8);
+    expect(getCompatibleDonorGroups("A+")).toEqual(["A+", "A-", "O+", "O-"]);
+  });
+
+  it("protects notifications and admin audit-logs endpoints", async () => {
+    const notifRes = await request(app).get("/api/notifications");
+    expect(notifRes.status).toBe(401);
+
+    const auditRes = await request(app).get("/api/admin/audit-logs");
+    expect(auditRes.status).toBe(401);
   });
 });
