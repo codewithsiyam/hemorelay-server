@@ -1,7 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { collections } from "../../database/mongodb.js";
 import { requireAuth, requireRoles } from "../../middlewares/auth.js";
-import { BLOOD_GROUPS } from "../../shared/data/bangladesh.js";
+import { BLOOD_GROUPS, type BloodGroup } from "../../shared/data/bangladesh.js";
+import { getCompatibleDonorGroups } from "../../shared/data/bloodCompatibility.js";
 import { badRequest } from "../../shared/errors/AppError.js";
 
 const router = Router();
@@ -13,6 +14,7 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     const bloodGroup = typeof req.query.bloodGroup === "string" ? req.query.bloodGroup.trim() : "";
     const district = typeof req.query.district === "string" ? req.query.district.trim() : "";
     const upazila = typeof req.query.upazila === "string" ? req.query.upazila.trim() : "";
+    const includeCompatible = req.query.includeCompatible === "true";
 
     if (!bloodGroup && !district && !upazila) {
       throw badRequest("Provide at least one search filter (bloodGroup, district, or upazila)");
@@ -26,7 +28,14 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
       status: "active",
       isAvailable: { $ne: false },
     };
-    if (bloodGroup) filter.bloodGroup = bloodGroup;
+    if (bloodGroup) {
+      if (includeCompatible) {
+        const compatible = getCompatibleDonorGroups(bloodGroup as BloodGroup);
+        filter.bloodGroup = { $in: [...compatible] };
+      } else {
+        filter.bloodGroup = bloodGroup;
+      }
+    }
     if (district) filter.district = district;
     if (upazila) filter.upazila = upazila;
 
@@ -46,23 +55,32 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
       .limit(100)
       .toArray();
 
+    const mapped = donors
+      .map((d) => ({
+        id: d.id ?? d._id?.toString() ?? "",
+        name: d.name,
+        avatar: d.avatar ?? d.image ?? null,
+        bloodGroup: d.bloodGroup,
+        district: d.district,
+        upazila: d.upazila,
+        matchType: !bloodGroup || d.bloodGroup === bloodGroup ? ("exact" as const) : ("compatible" as const),
+        matchCriteria: [
+          bloodGroup
+            ? d.bloodGroup === bloodGroup
+              ? `Exact Blood Group: ${bloodGroup}`
+              : `Compatible Donor (${d.bloodGroup}) for ${bloodGroup}`
+            : null,
+          district ? `District: ${district}` : null,
+          upazila ? `Upazila: ${upazila}` : null,
+        ].filter(Boolean),
+      }))
+      .sort((a, b) => (a.matchType === b.matchType ? 0 : a.matchType === "exact" ? -1 : 1));
+
     res.json({
       success: true,
       data: {
-        items: donors.map((d) => ({
-          id: d.id ?? d._id?.toString() ?? "",
-          name: d.name,
-          avatar: d.avatar ?? d.image ?? null,
-          bloodGroup: d.bloodGroup,
-          district: d.district,
-          upazila: d.upazila,
-          matchCriteria: [
-            bloodGroup ? `Blood Group: ${bloodGroup}` : null,
-            district ? `District: ${district}` : null,
-            upazila ? `Upazila: ${upazila}` : null,
-          ].filter(Boolean),
-        })),
-        total: donors.length,
+        items: mapped,
+        total: mapped.length,
       },
     });
   } catch (err) {
@@ -99,7 +117,7 @@ router.get(
   requireRoles("admin", "volunteer"),
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
-      const [totalDonors, totalRequests, fundingAgg, statusAgg] = await Promise.all([
+      const [totalDonors, totalRequests, fundingAgg, statusAgg, bloodGroupAgg] = await Promise.all([
         collections.users().countDocuments({}),
         collections.donationRequests().countDocuments({ deletedAt: null }),
         collections
@@ -114,6 +132,14 @@ router.get(
           .aggregate<{ _id: string; count: number }>([
             { $match: { deletedAt: null } },
             { $group: { _id: "$status", count: { $sum: 1 } } },
+          ])
+          .toArray(),
+        collections
+          .donationRequests()
+          .aggregate<{ _id: string; count: number }>([
+            { $match: { deletedAt: null } },
+            { $group: { _id: "$bloodGroup", count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
           ])
           .toArray(),
       ]);
@@ -131,6 +157,11 @@ router.get(
         }
       }
 
+      const bloodGroupDemand = BLOOD_GROUPS.map((bg) => ({
+        bloodGroup: bg,
+        count: bloodGroupAgg.find((r) => r._id === bg)?.count ?? 0,
+      }));
+
       res.json({
         success: true,
         data: {
@@ -139,6 +170,7 @@ router.get(
           totalFundingBdt: Math.round(totalFundingPoisha) / 100,
           totalRequests,
           statusCounts,
+          bloodGroupDemand,
         },
       });
     } catch (err) {
