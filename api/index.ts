@@ -5,6 +5,10 @@ import { connectDatabase } from "../src/database/mongodb.js";
 const app = createApp();
 
 export default async function handler(req: Request, res: Response) {
-  await connectDatabase();
+  try {
+    await connectDatabase();
+  } catch (err) {
+    console.error("Database connection warning in serverless handler:", err);
+  }
   return app(req, res);
 }

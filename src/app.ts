@@ -37,6 +37,18 @@ export function createApp() {
     app.use(pinoHttp());
   }
 
+  // Root welcome
+  app.get("/", (_req, res) => {
+    res.json({
+      success: true,
+      data: {
+        name: "HEMORELAY API",
+        tagline: "Connecting Donors. Delivering Hope.",
+        health: "/api/health",
+      },
+    });
+  });
+
   // Health check
   app.get("/api/health", async (_req, res) => {
     const dbHealthy = await checkDatabaseHealth();
