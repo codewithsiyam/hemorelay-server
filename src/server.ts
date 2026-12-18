@@ -7,7 +7,7 @@ async function start() {
     await connectDatabase();
     const app = createApp();
     const server = app.listen(env.PORT, () => {
-      console.log(`PulseBridge BD API listening on http://localhost:${env.PORT}`);
+      console.log(`HEMORELAY API listening on http://localhost:${env.PORT}`);
     });
 
     const shutdown = async () => {

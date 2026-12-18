@@ -41,7 +41,7 @@ router.post("/", contactRateLimiter, async (req: Request, res: Response, next: N
       success: true,
       data: {
         id: result.insertedId.toString(),
-        message: "Thank you for contacting PulseBridge BD. We have received your message.",
+        message: "Thank you for contacting HEMORELAY. We have received your message.",
       },
     });
   } catch (err) {

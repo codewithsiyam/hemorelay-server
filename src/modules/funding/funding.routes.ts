@@ -131,7 +131,7 @@ router.post(
         cancel_url: `${env.API_PUBLIC_URL}/api/funding/sslcommerz/cancel`,
         ipn_url: `${env.API_PUBLIC_URL}/api/funding/sslcommerz/ipn`,
         shipping_method: "NO",
-        product_name: "PulseBridge BD Community Blood Support Fund",
+        product_name: "HEMORELAY Community Blood Support Fund",
         product_category: "Donation",
         product_profile: "non-physical-goods",
         cus_name: user.name,

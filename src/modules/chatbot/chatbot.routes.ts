@@ -70,13 +70,13 @@ function matchCuratedFallback(message: string): { reply: string; topic: string; 
     reply:
       "I can help with general blood donation topics including donor eligibility, how to prepare before donating, what happens during the donation process, aftercare tips, and common safety myths. Try asking: 'How should I prepare before donating blood?'",
     topic: "General Blood Donation Guide",
-    source: "PulseBridge BD Curated Knowledge Base",
+    source: "HEMORELAY Curated Knowledge Base",
   };
 }
 
 async function callLiveAiProvider(message: string): Promise<string | null> {
   const systemPrompt =
-    "You are a helpful blood donation information assistant for PulseBridge BD in Bangladesh. Answer concisely in 2-4 sentences covering only general educational information (eligibility, preparation, donation process, aftercare, myths). Never diagnose, prescribe, or guarantee personal eligibility.";
+    "You are a helpful blood donation information assistant for HEMORELAY in Bangladesh. Answer concisely in 2-4 sentences covering only general educational information (eligibility, preparation, donation process, aftercare, myths). Never diagnose, prescribe, or guarantee personal eligibility.";
 
   if (env.AI_PROVIDER === "gemini" && env.GEMINI_API_KEY) {
     const res = await fetch(
@@ -132,7 +132,7 @@ router.post("/messages", chatbotRateLimiter, async (req: Request, res: Response,
     const { message } = chatSchema.parse(req.body);
     let reply: string | null = null;
     let mode: "live_ai" | "curated_fallback" = "curated_fallback";
-    let source = "PulseBridge BD Curated Knowledge Base";
+    let source = "HEMORELAY Curated Knowledge Base";
 
     if (env.AI_PROVIDER !== "none") {
       try {
