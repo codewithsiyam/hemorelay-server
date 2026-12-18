@@ -1,6 +1,10 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+
+const helmetMiddleware =
+  (helmet as unknown as { default?: () => express.RequestHandler }).default ??
+  (helmet as unknown as () => express.RequestHandler);
 import { pinoHttp } from "pino-http";
 import { toNodeHandler } from "better-auth/node";
 import { env } from "./config/env.js";
@@ -19,7 +23,7 @@ import { errorHandler } from "./middlewares/errorHandler.js";
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.use(helmetMiddleware());
   app.use(
     cors({
       origin: env.CLIENT_ORIGIN,
