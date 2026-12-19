@@ -27,6 +27,7 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   CONTACT_PHONE: z.string().default("+880-1700-000000"),
   CONTACT_EMAIL: z.string().email().default("support@hemorelay.org"),
+  DONATION_COOLDOWN_DAYS: z.coerce.number().int().positive().default(120),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
+import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
 import { requireAuth, requireRoles } from "../../middlewares/auth.js";
 import { BLOOD_GROUPS, type BloodGroup } from "../../shared/data/bangladesh.js";
@@ -15,6 +16,7 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     const district = typeof req.query.district === "string" ? req.query.district.trim() : "";
     const upazila = typeof req.query.upazila === "string" ? req.query.upazila.trim() : "";
     const includeCompatible = req.query.includeCompatible === "true";
+    const availableNow = req.query.availableNow === "true";
 
     if (!bloodGroup && !district && !upazila) {
       throw badRequest("Provide at least one search filter (bloodGroup, district, or upazila)");
@@ -40,6 +42,11 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     if (district) filter.district = district;
     if (upazila) filter.upazila = upazila;
 
+    if (availableNow) {
+      const cutoff = new Date(Date.now() - env.DONATION_COOLDOWN_DAYS * 24 * 60 * 60 * 1000);
+      filter.$or = [{ lastDonationDate: null }, { lastDonationDate: { $exists: false } }, { lastDonationDate: { $lte: cutoff } }];
+    }
+
     const donors = await collections
       .users()
       .find(filter)
@@ -52,29 +59,40 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
         upazila: 1,
         role: 1,
         isAvailable: 1,
+        lastDonationDate: 1,
       })
       .limit(100)
       .toArray();
 
+    const cutoffMs = Date.now() - env.DONATION_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
     const mapped = donors
-      .map((d) => ({
-        id: d.id ?? d._id?.toString() ?? "",
-        name: d.name,
-        avatar: d.avatar ?? d.image ?? null,
-        bloodGroup: d.bloodGroup,
-        district: d.district,
-        upazila: d.upazila,
-        matchType: !bloodGroup || d.bloodGroup === bloodGroup ? ("exact" as const) : ("compatible" as const),
-        matchCriteria: [
-          bloodGroup
-            ? d.bloodGroup === bloodGroup
-              ? `Exact Blood Group: ${bloodGroup}`
-              : `Compatible Donor (${d.bloodGroup}) for ${bloodGroup}`
-            : null,
-          district ? `District: ${district}` : null,
-          upazila ? `Upazila: ${upazila}` : null,
-        ].filter(Boolean),
-      }))
+      .map((d) => {
+        const inCooldown = d.lastDonationDate
+          ? new Date(d.lastDonationDate).getTime() > cutoffMs
+          : false;
+        return {
+          id: d.id ?? d._id?.toString() ?? "",
+          name: d.name,
+          avatar: d.avatar ?? d.image ?? null,
+          bloodGroup: d.bloodGroup,
+          district: d.district,
+          upazila: d.upazila,
+          waitingStatus: inCooldown ? ("in_cooldown" as const) : ("eligible" as const),
+          matchType:
+            !bloodGroup || d.bloodGroup === bloodGroup
+              ? ("exact" as const)
+              : ("compatible" as const),
+          matchCriteria: [
+            bloodGroup
+              ? d.bloodGroup === bloodGroup
+                ? `Exact Blood Group: ${bloodGroup}`
+                : `Compatible Donor (${d.bloodGroup}) for ${bloodGroup}`
+              : null,
+            district ? `District: ${district}` : null,
+            upazila ? `Upazila: ${upazila}` : null,
+          ].filter(Boolean),
+        };
+      })
       .sort((a, b) => (a.matchType === b.matchType ? 0 : a.matchType === "exact" ? -1 : 1));
 
     res.json({
