@@ -25,7 +25,15 @@ export function getMongoClient(): MongoClient {
 }
 
 export async function connectDatabase(): Promise<Db> {
-  if (db) return db;
+  if (db) {
+    try {
+      await db.command({ ping: 1 });
+      return db;
+    } catch {
+      client = null;
+      db = null;
+    }
+  }
   try {
     const mongoClient = getMongoClient();
     await mongoClient.connect();
