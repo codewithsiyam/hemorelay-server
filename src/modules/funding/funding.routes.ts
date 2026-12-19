@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
+import Stripe from "stripe";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
@@ -11,9 +12,29 @@ const router = Router();
 
 const checkoutSchema = z
   .object({
-    amountBdt: z.coerce.number().min(10, "Minimum donation is 10 BDT").max(500000, "Maximum donation is 500,000 BDT"),
+    amountBdt: z.coerce
+      .number()
+      .min(10, "Minimum donation is 10 BDT")
+      .max(500000, "Maximum donation is 500,000 BDT"),
   })
   .strict();
+
+export function isPaymentProviderConfigured(provider = env.PAYMENT_PROVIDER): boolean {
+  if (provider === "stripe") {
+    return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
+  }
+  return Boolean(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD);
+}
+
+function getStripeClient(): Stripe {
+  if (!env.STRIPE_SECRET_KEY) {
+    throw serviceUnavailable(
+      "PAYMENT_NOT_CONFIGURED",
+      "Stripe credentials (STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET) are not configured on the server."
+    );
+  }
+  return new Stripe(env.STRIPE_SECRET_KEY);
+}
 
 function serializeFunding(doc: FundingDoc) {
   return {
@@ -62,7 +83,7 @@ router.get("/", requireAuth, async (req: Request, res: Response, next: NextFunct
         items: items.map(serializeFunding),
         totalVerifiedPoisha,
         totalVerifiedBdt: Math.round(totalVerifiedPoisha) / 100,
-        paymentConfigured: Boolean(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD),
+        paymentConfigured: isPaymentProviderConfigured(),
         provider: env.PAYMENT_PROVIDER,
         pagination: {
           page,
@@ -77,7 +98,7 @@ router.get("/", requireAuth, async (req: Request, res: Response, next: NextFunct
   }
 });
 
-// POST /api/funding/checkout (creates pending funding + initiates SSLCOMMERZ sandbox)
+// POST /api/funding/checkout (centralized PAYMENT_PROVIDER selector: stripe | sslcommerz)
 router.post(
   "/checkout",
   requireAuth,
@@ -87,15 +108,20 @@ router.post(
       const { amountBdt } = checkoutSchema.parse(req.body);
       const amountPoisha = Math.round(amountBdt * 100);
       const user = req.user!;
+      const provider = env.PAYMENT_PROVIDER;
 
-      if (!env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
+      if (!isPaymentProviderConfigured(provider)) {
+        const missing =
+          provider === "stripe"
+            ? "STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET"
+            : "SSLCOMMERZ_STORE_ID and SSLCOMMERZ_STORE_PASSWORD";
         throw serviceUnavailable(
           "PAYMENT_NOT_CONFIGURED",
-          "SSLCOMMERZ sandbox credentials (SSLCOMMERZ_STORE_ID and SSLCOMMERZ_STORE_PASSWORD) are not configured on the server."
+          `${provider.toUpperCase()} credentials (${missing}) are not configured on the server.`
         );
       }
 
-      const transactionId = `PB-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+      const transactionId = `HR-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
       const now = new Date();
 
       const fundingDoc: FundingDoc = {
@@ -104,7 +130,7 @@ router.post(
         userEmail: user.email,
         amountPoisha,
         currency: "BDT",
-        provider: "sslcommerz",
+        provider,
         transactionId,
         providerRef: null,
         status: "pending",
@@ -116,6 +142,51 @@ router.post(
 
       await collections.fundings().insertOne(fundingDoc);
 
+      if (provider === "stripe") {
+        const stripe = getStripeClient();
+        const session = await stripe.checkout.sessions.create({
+          mode: "payment",
+          customer_email: user.email,
+          line_items: [
+            {
+              price_data: {
+                currency: "bdt",
+                unit_amount: amountPoisha,
+                product_data: {
+                  name: "HEMORELAY Community Blood Support Fund",
+                },
+              },
+              quantity: 1,
+            },
+          ],
+          metadata: {
+            transactionId,
+            userId: user.id,
+          },
+          // Browser redirect is informational only; webhook marks payment as paid
+          success_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=pending_verification&tranId=${encodeURIComponent(
+            transactionId
+          )}`,
+          cancel_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=canceled&tranId=${encodeURIComponent(
+            transactionId
+          )}`,
+        });
+
+        if (!session.url) {
+          throw serviceUnavailable("PAYMENT_INIT_FAILED", "Stripe did not return a checkout URL");
+        }
+
+        res.status(201).json({
+          success: true,
+          data: {
+            transactionId,
+            gatewayUrl: session.url,
+          },
+        });
+        return;
+      }
+
+      // SSLCOMMERZ session initialization
       const baseUrl = env.SSLCOMMERZ_IS_LIVE
         ? "https://securepay.sslcommerz.com"
         : "https://sandbox.sslcommerz.com";
@@ -177,6 +248,56 @@ router.post(
     }
   }
 );
+
+// POST /api/funding/stripe/webhook (cryptographic signature verification + idempotent paid update)
+router.post("/stripe/webhook", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET) {
+      throw serviceUnavailable("PAYMENT_NOT_CONFIGURED", "Stripe webhook is not configured");
+    }
+
+    const sig = req.headers["stripe-signature"];
+    if (typeof sig !== "string" || !Buffer.isBuffer(req.body)) {
+      throw badRequest("Missing Stripe signature or raw payload");
+    }
+
+    const stripe = getStripeClient();
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body, sig, env.STRIPE_WEBHOOK_SECRET);
+    } catch {
+      throw badRequest("Invalid Stripe webhook signature");
+    }
+
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const tranId = session.metadata?.transactionId;
+      if (tranId && session.payment_status === "paid") {
+        const now = new Date();
+        await collections.fundings().updateOne(
+          { transactionId: tranId, status: { $ne: "paid" } },
+          {
+            $set: {
+              status: "paid",
+              providerRef: session.id,
+              paidAt: now,
+              updatedAt: now,
+              validationMeta: {
+                eventId: event.id,
+                paymentStatus: session.payment_status,
+                validatedAt: now.toISOString(),
+              },
+            },
+          }
+        );
+      }
+    }
+
+    res.json({ received: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 async function validateAndMarkPaid(tranId: string, valId: string): Promise<boolean> {
   if (!tranId || !valId || !env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
@@ -263,7 +384,9 @@ router.post("/sslcommerz/success", async (req: Request, res: Response) => {
   const valId = String(req.body?.val_id ?? "");
   const ok = await validateAndMarkPaid(tranId, valId).catch(() => false);
   const status = ok ? "success" : "unverified";
-  res.redirect(`${env.CLIENT_ORIGIN}/dashboard/funding?payment=${status}&tranId=${encodeURIComponent(tranId)}`);
+  res.redirect(
+    `${env.CLIENT_ORIGIN}/dashboard/funding?payment=${status}&tranId=${encodeURIComponent(tranId)}`
+  );
 });
 
 router.post("/sslcommerz/fail", async (req: Request, res: Response) => {
@@ -271,9 +394,14 @@ router.post("/sslcommerz/fail", async (req: Request, res: Response) => {
   if (tranId) {
     await collections
       .fundings()
-      .updateOne({ transactionId: tranId, status: "pending" }, { $set: { status: "failed", updatedAt: new Date() } });
+      .updateOne(
+        { transactionId: tranId, status: "pending" },
+        { $set: { status: "failed", updatedAt: new Date() } }
+      );
   }
-  res.redirect(`${env.CLIENT_ORIGIN}/dashboard/funding?payment=failed&tranId=${encodeURIComponent(tranId)}`);
+  res.redirect(
+    `${env.CLIENT_ORIGIN}/dashboard/funding?payment=failed&tranId=${encodeURIComponent(tranId)}`
+  );
 });
 
 router.post("/sslcommerz/cancel", async (req: Request, res: Response) => {
@@ -281,9 +409,14 @@ router.post("/sslcommerz/cancel", async (req: Request, res: Response) => {
   if (tranId) {
     await collections
       .fundings()
-      .updateOne({ transactionId: tranId, status: "pending" }, { $set: { status: "canceled", updatedAt: new Date() } });
+      .updateOne(
+        { transactionId: tranId, status: "pending" },
+        { $set: { status: "canceled", updatedAt: new Date() } }
+      );
   }
-  res.redirect(`${env.CLIENT_ORIGIN}/dashboard/funding?payment=canceled&tranId=${encodeURIComponent(tranId)}`);
+  res.redirect(
+    `${env.CLIENT_ORIGIN}/dashboard/funding?payment=canceled&tranId=${encodeURIComponent(tranId)}`
+  );
 });
 
 export const fundingRouter = router;

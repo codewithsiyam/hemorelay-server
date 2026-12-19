@@ -3,6 +3,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { BLOOD_GROUPS, DISTRICTS, isValidDistrictUpazila } from "../src/shared/data/bangladesh.js";
 import { getCompatibleDonorGroups } from "../src/shared/data/bloodCompatibility.js";
+import { isPaymentProviderConfigured } from "../src/modules/funding/funding.routes.js";
 
 const app = createApp();
 
@@ -67,5 +68,10 @@ describe("PulseBridge BD API Core Security & Validation", () => {
 
     const auditRes = await request(app).get("/api/admin/audit-logs");
     expect(auditRes.status).toBe(401);
+  });
+
+  it("checks payment provider configuration without crashing when unconfigured", () => {
+    expect(typeof isPaymentProviderConfigured("sslcommerz")).toBe("boolean");
+    expect(typeof isPaymentProviderConfigured("stripe")).toBe("boolean");
   });
 });

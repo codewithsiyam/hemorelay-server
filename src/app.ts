@@ -65,6 +65,9 @@ export function createApp() {
   // Better Auth handler MUST be mounted before express.json()
   app.all("/api/auth/*splat", authRateLimiter, toNodeHandler(getAuth()));
 
+  // Stripe webhook requires raw body for signature verification
+  app.use("/api/funding/stripe/webhook", express.raw({ type: "application/json" }));
+
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
   app.use("/api", apiRateLimiter);

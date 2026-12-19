@@ -26,6 +26,8 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  STRIPE_SECRET_KEY: z.string().optional().default(""),
+  STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   CONTACT_PHONE: z.string().default("+880-1700-000000"),
   CONTACT_EMAIL: z.string().email().default("support@pulsebridgebd.org"),
 });
