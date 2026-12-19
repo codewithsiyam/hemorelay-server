@@ -15,9 +15,9 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z
     .string()
     .min(16, "BETTER_AUTH_SECRET must be at least 16 characters")
-    .default("dev_pulsebridge_bd_secret_key_change_in_production_32chars"),
+    .default("dev_hemorelay_secret_key_change_in_production_32chars"),
   MONGODB_URI: z.string().min(1).default("mongodb://127.0.0.1:27017"),
-  MONGODB_DB_NAME: z.string().min(1).default("pulsebridge_bd"),
+  MONGODB_DB_NAME: z.string().min(1).default("hemorelay"),
   IMGBB_API_KEY: z.string().optional().default(""),
   AI_PROVIDER: z.enum(["none", "gemini", "openai"]).default("none"),
   GEMINI_API_KEY: z.string().optional().default(""),
@@ -32,7 +32,7 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   CONTACT_PHONE: z.string().default("+880-1700-000000"),
-  CONTACT_EMAIL: z.string().email().default("support@pulsebridgebd.org"),
+  CONTACT_EMAIL: z.string().email().default("support@hemorelay.org"),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -41,6 +41,15 @@ const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {
   console.error("Invalid environment configuration:", parsed.error.flatten().fieldErrors);
   throw new Error("Environment validation failed");
+}
+
+if (parsed.data.NODE_ENV === "production") {
+  if (
+    parsed.data.BETTER_AUTH_SECRET.startsWith("dev_") ||
+    parsed.data.BETTER_AUTH_SECRET.length < 32
+  ) {
+    throw new Error("Production BETTER_AUTH_SECRET must be at least 32 characters and not a dev default");
+  }
 }
 
 export const env: Env = parsed.data;
