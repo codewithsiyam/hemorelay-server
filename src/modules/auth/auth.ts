@@ -79,6 +79,10 @@ export function createAuth() {
     ],
     advanced: {
       useSecureCookies: env.NODE_ENV === "production",
+      defaultCookieAttributes: {
+        sameSite: env.NODE_ENV === "production" ? "none" : "lax",
+        secure: env.NODE_ENV === "production",
+      },
     },
   });
 }

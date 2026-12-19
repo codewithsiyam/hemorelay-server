@@ -25,6 +25,7 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     }
 
     const filter: Record<string, unknown> = {
+      role: "donor",
       status: "active",
       isAvailable: { $ne: false },
     };
@@ -92,7 +93,7 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
 router.get("/public/stats", async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const [totalDonors, pendingRequests, completedDonations] = await Promise.all([
-      collections.users().countDocuments({ status: "active" }),
+      collections.users().countDocuments({ role: "donor", status: "active" }),
       collections.donationRequests().countDocuments({ status: "pending", deletedAt: null }),
       collections.donationRequests().countDocuments({ status: "done", deletedAt: null }),
     ]);
@@ -118,7 +119,7 @@ router.get(
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const [totalDonors, totalRequests, fundingAgg, statusAgg, bloodGroupAgg] = await Promise.all([
-        collections.users().countDocuments({}),
+        collections.users().countDocuments({ role: "donor" }),
         collections.donationRequests().countDocuments({ deletedAt: null }),
         collections
           .fundings()
