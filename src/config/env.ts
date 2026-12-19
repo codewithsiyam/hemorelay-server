@@ -22,13 +22,7 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(["none", "gemini", "openai"]).default("none"),
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
-  PAYMENT_PROVIDER: z.enum(["sslcommerz", "stripe"]).default("sslcommerz"),
-  SSLCOMMERZ_STORE_ID: z.string().optional().default(""),
-  SSLCOMMERZ_STORE_PASSWORD: z.string().optional().default(""),
-  SSLCOMMERZ_IS_LIVE: z
-    .enum(["true", "false"])
-    .default("false")
-    .transform((v) => v === "true"),
+  PAYMENT_PROVIDER: z.enum(["stripe"]).default("stripe"),
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   CONTACT_PHONE: z.string().default("+880-1700-000000"),

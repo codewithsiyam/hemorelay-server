@@ -70,8 +70,7 @@ describe("PulseBridge BD API Core Security & Validation", () => {
     expect(auditRes.status).toBe(401);
   });
 
-  it("checks payment provider configuration without crashing when unconfigured", () => {
-    expect(typeof isPaymentProviderConfigured("sslcommerz")).toBe("boolean");
-    expect(typeof isPaymentProviderConfigured("stripe")).toBe("boolean");
+  it("checks Stripe payment provider configuration without crashing when unconfigured", () => {
+    expect(typeof isPaymentProviderConfigured()).toBe("boolean");
   });
 });
