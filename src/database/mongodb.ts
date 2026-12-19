@@ -12,11 +12,12 @@ import type {
 
 let client: MongoClient | null = null;
 let db: Db | null = null;
+let lastDbError: string | null = null;
 
 export function getMongoClient(): MongoClient {
   if (!client) {
     client = new MongoClient(env.MONGODB_URI, {
-      maxPoolSize: 20,
+      maxPoolSize: 10,
       serverSelectionTimeoutMS: 5000,
     });
   }
@@ -25,11 +26,19 @@ export function getMongoClient(): MongoClient {
 
 export async function connectDatabase(): Promise<Db> {
   if (db) return db;
-  const mongoClient = getMongoClient();
-  await mongoClient.connect();
-  db = mongoClient.db(env.MONGODB_DB_NAME);
-  await ensureIndexes(db);
-  return db;
+  try {
+    const mongoClient = getMongoClient();
+    await mongoClient.connect();
+    db = mongoClient.db(env.MONGODB_DB_NAME);
+    lastDbError = null;
+    await ensureIndexes(db);
+    return db;
+  } catch (err) {
+    lastDbError = err instanceof Error ? err.message : "Database connection failed";
+    client = null;
+    db = null;
+    throw err;
+  }
 }
 
 export function getDb(): Db {
@@ -43,12 +52,15 @@ export function setTestDb(testDb: Db): void {
   db = testDb;
 }
 
-export async function checkDatabaseHealth(): Promise<boolean> {
+export async function checkDatabaseHealth(): Promise<{ healthy: boolean; error: string | null }> {
   try {
     await getDb().command({ ping: 1 });
-    return true;
-  } catch {
-    return false;
+    lastDbError = null;
+    return { healthy: true, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Ping failed";
+    lastDbError = message;
+    return { healthy: false, error: message };
   }
 }
 

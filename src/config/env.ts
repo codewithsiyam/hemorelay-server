@@ -5,7 +5,10 @@ dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(5000),
+  PORT: z.preprocess(
+    (v) => (v === "" || v === undefined ? 5000 : v),
+    z.coerce.number().int().positive().default(5000)
+  ),
   CLIENT_ORIGIN: z.string().url().default("http://localhost:3000"),
   API_PUBLIC_URL: z.string().url().default("http://localhost:5000"),
   BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),

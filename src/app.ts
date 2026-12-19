@@ -33,7 +33,7 @@ export function createApp() {
     })
   );
 
-  if (env.NODE_ENV !== "test") {
+  if (env.NODE_ENV !== "test" && !process.env.VERCEL) {
     app.use(pinoHttp());
   }
 
@@ -51,12 +51,13 @@ export function createApp() {
 
   // Health check
   app.get("/api/health", async (_req, res) => {
-    const dbHealthy = await checkDatabaseHealth();
-    res.status(dbHealthy ? 200 : 503).json({
-      success: dbHealthy,
+    const health = await checkDatabaseHealth();
+    res.status(health.healthy ? 200 : 503).json({
+      success: health.healthy,
       data: {
-        status: dbHealthy ? "ok" : "degraded",
-        database: dbHealthy ? "connected" : "disconnected",
+        status: health.healthy ? "ok" : "degraded",
+        database: health.healthy ? "connected" : "disconnected",
+        ...(health.error ? { reason: health.error } : {}),
         timestamp: new Date().toISOString(),
       },
     });
