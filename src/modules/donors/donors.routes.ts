@@ -2,9 +2,10 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
 import { requireAuth, requireRoles } from "../../middlewares/auth.js";
-import { BLOOD_GROUPS, type BloodGroup } from "../../shared/data/bangladesh.js";
+import { BLOOD_GROUPS, DISTRICTS, type BloodGroup } from "../../shared/data/bangladesh.js";
 import { getCompatibleDonorGroups } from "../../shared/data/bloodCompatibility.js";
 import { badRequest } from "../../shared/errors/AppError.js";
+import { parsePositiveInt } from "../../shared/utils/http.js";
 
 const router = Router();
 
@@ -25,6 +26,12 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     if (bloodGroup && !(BLOOD_GROUPS as readonly string[]).includes(bloodGroup)) {
       throw badRequest("Invalid blood group");
     }
+    if (district && !(DISTRICTS as readonly string[]).includes(district)) {
+      throw badRequest("Invalid district");
+    }
+
+    const page = parsePositiveInt(req.query.page, 1, 100000);
+    const limit = parsePositiveInt(req.query.limit, 50, 100);
 
     const filter: Record<string, unknown> = {
       role: "donor",
@@ -47,22 +54,26 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
       filter.$or = [{ lastDonationDate: null }, { lastDonationDate: { $exists: false } }, { lastDonationDate: { $lte: cutoff } }];
     }
 
-    const donors = await collections
-      .users()
-      .find(filter)
-      .project({
-        name: 1,
-        avatar: 1,
-        image: 1,
-        bloodGroup: 1,
-        district: 1,
-        upazila: 1,
-        role: 1,
-        isAvailable: 1,
-        lastDonationDate: 1,
-      })
-      .limit(100)
-      .toArray();
+    const [donors, total] = await Promise.all([
+      collections
+        .users()
+        .find(filter)
+        .project({
+          name: 1,
+          avatar: 1,
+          image: 1,
+          bloodGroup: 1,
+          district: 1,
+          upazila: 1,
+          role: 1,
+          isAvailable: 1,
+          lastDonationDate: 1,
+        })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+      collections.users().countDocuments(filter),
+    ]);
 
     const cutoffMs = Date.now() - env.DONATION_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
     const mapped = donors
@@ -99,7 +110,13 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
       success: true,
       data: {
         items: mapped,
-        total: mapped.length,
+        total,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
       },
     });
   } catch (err) {
