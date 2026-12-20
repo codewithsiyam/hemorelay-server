@@ -6,6 +6,7 @@ import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
 import { requireActiveUser, requireAuth } from "../../middlewares/auth.js";
 import { badRequest, serviceUnavailable } from "../../shared/errors/AppError.js";
+import { parsePositiveInt } from "../../shared/utils/http.js";
 import type { FundingDoc } from "../../shared/types/domain.js";
 
 const router = Router();
@@ -14,6 +15,7 @@ const checkoutSchema = z
   .object({
     amountBdt: z.coerce
       .number()
+      .int("Donation amount must be a whole number of BDT")
       .min(10, "Minimum donation is 10 BDT")
       .max(500000, "Maximum donation is 500,000 BDT"),
   })
@@ -27,7 +29,7 @@ function getStripeClient(): Stripe {
   if (!env.STRIPE_SECRET_KEY) {
     throw serviceUnavailable(
       "PAYMENT_NOT_CONFIGURED",
-      "Stripe credentials (STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET) are not configured on the server."
+      "Online payments are temporarily unavailable. Please try again later."
     );
   }
   return new Stripe(env.STRIPE_SECRET_KEY);
@@ -50,50 +52,55 @@ function serializeFunding(doc: FundingDoc) {
 }
 
 // GET /api/funding (private funding table + verified total)
-router.get("/", requireAuth, async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 15));
+router.get(
+  "/",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const page = parsePositiveInt(req.query.page, 1, 100000);
+      const limit = parsePositiveInt(req.query.limit, 15, 50);
 
-    const col = collections.fundings();
-    const [items, total, paidAgg] = await Promise.all([
-      col
-        .find({})
-        .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .toArray(),
-      col.countDocuments({}),
-      col
-        .aggregate<{ totalPoisha: number }>([
-          { $match: { status: "paid" } },
-          { $group: { _id: null, totalPoisha: { $sum: "$amountPoisha" } } },
-        ])
-        .toArray(),
-    ]);
+      const col = collections.fundings();
+      const [items, total, paidAgg] = await Promise.all([
+        col
+          .find({})
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        col.countDocuments({}),
+        col
+          .aggregate<{ totalPoisha: number }>([
+            { $match: { status: "paid" } },
+            { $group: { _id: null, totalPoisha: { $sum: "$amountPoisha" } } },
+          ])
+          .toArray(),
+      ]);
 
-    const totalVerifiedPoisha = paidAgg[0]?.totalPoisha ?? 0;
+      const totalVerifiedPoisha = paidAgg[0]?.totalPoisha ?? 0;
 
-    res.json({
-      success: true,
-      data: {
-        items: items.map(serializeFunding),
-        totalVerifiedPoisha,
-        totalVerifiedBdt: Math.round(totalVerifiedPoisha) / 100,
-        paymentConfigured: isPaymentProviderConfigured(),
-        provider: "stripe",
-        pagination: {
-          page,
-          limit,
-          total,
-          totalPages: Math.max(1, Math.ceil(total / limit)),
+      res.json({
+        success: true,
+        data: {
+          items: items.map(serializeFunding),
+          totalVerifiedPoisha,
+          totalVerifiedBdt: Math.round(totalVerifiedPoisha) / 100,
+          paymentConfigured: isPaymentProviderConfigured(),
+          provider: "stripe",
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
+          },
         },
-      },
-    });
-  } catch (err) {
-    next(err);
+      });
+    } catch (err) {
+      next(err);
+    }
   }
-});
+);
 
 // POST /api/funding/checkout (Stripe Hosted Checkout)
 router.post(
@@ -109,7 +116,7 @@ router.post(
       if (!isPaymentProviderConfigured()) {
         throw serviceUnavailable(
           "PAYMENT_NOT_CONFIGURED",
-          "Stripe credentials (STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET) are not configured on the server."
+          "Online payments are temporarily unavailable. Please try again later."
         );
       }
 
@@ -135,36 +142,53 @@ router.post(
       await collections.fundings().insertOne(fundingDoc);
 
       const stripe = getStripeClient();
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment",
-        customer_email: user.email,
-        line_items: [
-          {
-            price_data: {
-              currency: "bdt",
-              unit_amount: amountPoisha,
-              product_data: {
-                name: "HEMORELAY Community Blood Support Fund",
+      let session: Stripe.Checkout.Session;
+      try {
+        session = await stripe.checkout.sessions.create({
+          mode: "payment",
+          customer_email: user.email,
+          line_items: [
+            {
+              price_data: {
+                currency: "bdt",
+                unit_amount: amountPoisha,
+                product_data: {
+                  name: "HEMORELAY Community Blood Support Fund",
+                },
               },
+              quantity: 1,
             },
-            quantity: 1,
+          ],
+          metadata: {
+            transactionId,
+            userId: user.id,
           },
-        ],
-        metadata: {
-          transactionId,
-          userId: user.id,
-        },
-        // Browser redirect is informational only; Stripe webhook marks payment as paid
-        success_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=pending_verification&tranId=${encodeURIComponent(
-          transactionId
-        )}`,
-        cancel_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=canceled&tranId=${encodeURIComponent(
-          transactionId
-        )}`,
-      });
+          // Browser redirect is informational only; Stripe webhook marks payment as paid
+          success_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=pending_verification&tranId=${encodeURIComponent(
+            transactionId
+          )}`,
+          cancel_url: `${env.CLIENT_ORIGIN}/dashboard/funding?payment=canceled&tranId=${encodeURIComponent(
+            transactionId
+          )}`,
+        });
+      } catch (stripeError) {
+        await collections
+          .fundings()
+          .updateOne(
+            { transactionId, status: "pending" },
+            { $set: { status: "failed", updatedAt: new Date() } }
+          );
+        throw stripeError;
+      }
 
       if (!session.url) {
-        throw serviceUnavailable("PAYMENT_INIT_FAILED", "Stripe did not return a checkout URL");
+        await collections
+          .fundings()
+          .updateOne(
+            { transactionId, status: "pending" },
+            { $set: { status: "failed", updatedAt: new Date() } }
+          );
+        throw serviceUnavailable("PAYMENT_INIT_FAILED", "Could not start the checkout session");
       }
 
       res.status(201).json({
@@ -200,22 +224,50 @@ router.post("/stripe/webhook", async (req: Request, res: Response, next: NextFun
       throw badRequest("Invalid Stripe webhook signature");
     }
 
-    if (event.type === "checkout.session.completed") {
-      const session = event.data.object as Stripe.Checkout.Session;
-      const tranId = session.metadata?.transactionId;
-      const metaUserId = session.metadata?.userId;
+    const PAID_EVENTS = new Set([
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+    ]);
+    const FAILED_EVENTS = new Set([
+      "checkout.session.expired",
+      "checkout.session.async_payment_failed",
+    ]);
 
-      if (tranId && session.payment_status === "paid") {
+    try {
+      if (PAID_EVENTS.has(event.type)) {
+        const session = event.data.object as Stripe.Checkout.Session;
+        // Delayed payment methods complete the session before funds settle.
+        if (event.type === "checkout.session.completed" && session.payment_status !== "paid") {
+          res.json({ received: true });
+          return;
+        }
+        const tranId = session.metadata?.transactionId;
+        const metaUserId = session.metadata?.userId;
+
+        if (!tranId) {
+          console.warn("[stripe] paid event without transactionId", event.id);
+          res.json({ received: true });
+          return;
+        }
+
         const col = collections.fundings();
         const existing = await col.findOne({ transactionId: tranId });
 
-        if (
-          existing &&
-          existing.status !== "paid" &&
-          (!metaUserId || existing.userId === metaUserId) &&
-          session.amount_total === existing.amountPoisha &&
-          session.currency?.toUpperCase() === existing.currency
+        if (!existing) {
+          console.warn("[stripe] paid event for unknown transaction", tranId, event.id);
+        } else if (existing.status === "paid") {
+          // Idempotent duplicate delivery: already verified and recorded.
+        } else if (
+          metaUserId &&
+          existing.userId !== metaUserId
         ) {
+          console.error("[stripe] user mismatch for transaction", tranId, event.id);
+        } else if (
+          session.amount_total !== existing.amountPoisha ||
+          session.currency?.toUpperCase() !== existing.currency
+        ) {
+          console.error("[stripe] amount/currency mismatch for transaction", tranId, event.id);
+        } else {
           const now = new Date();
           await col.updateOne(
             { transactionId: tranId, status: { $ne: "paid" } },
@@ -227,6 +279,7 @@ router.post("/stripe/webhook", async (req: Request, res: Response, next: NextFun
                 updatedAt: now,
                 validationMeta: {
                   eventId: event.id,
+                  eventType: event.type,
                   paymentStatus: session.payment_status,
                   amountTotal: session.amount_total,
                   currency: session.currency,
@@ -236,16 +289,31 @@ router.post("/stripe/webhook", async (req: Request, res: Response, next: NextFun
             }
           );
         }
+      } else if (FAILED_EVENTS.has(event.type)) {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const tranId = session.metadata?.transactionId;
+        if (tranId) {
+          await collections.fundings().updateOne(
+            { transactionId: tranId, status: { $in: ["pending", "failed"] } },
+            {
+              $set: {
+                status: "failed",
+                updatedAt: new Date(),
+                validationMeta: {
+                  eventId: event.id,
+                  eventType: event.type,
+                  validatedAt: new Date().toISOString(),
+                },
+              },
+            }
+          );
+        }
       }
-    } else if (event.type === "checkout.session.expired") {
-      const session = event.data.object as Stripe.Checkout.Session;
-      const tranId = session.metadata?.transactionId;
-      if (tranId) {
-        await collections.fundings().updateOne(
-          { transactionId: tranId, status: "pending" },
-          { $set: { status: "failed", updatedAt: new Date() } }
-        );
-      }
+    } catch (handlerError) {
+      // Return 500 so Stripe retries transient processing failures
+      console.error("[stripe] webhook processing failed", event.id, handlerError);
+      next(handlerError);
+      return;
     }
 
     res.json({ received: true });
