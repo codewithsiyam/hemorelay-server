@@ -2,7 +2,7 @@
   "name": "hemorelay-server",
   "version": "1.0.0",
   "type": "module",
-  "description": "PulseBridge BD Blood Donation Application Express + TypeScript + MongoDB + Better Auth API",
+  "description": "HEMORELAY Blood Donation Application API — Express + TypeScript + MongoDB + Better Auth",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",

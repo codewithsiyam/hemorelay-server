@@ -1,32 +1,80 @@
 # HEMORELAY Server
 
-Backend API and services for the **HEMORELAY** (*Connecting Donors. Delivering Hope.*) Blood Donation & Donor Management System, built with Express.js, TypeScript, MongoDB, Better Auth, and cryptographic JWT/JWKS verification (`jose`).
+Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) — a blood donation request and donor coordination platform for Bangladesh. Built with Express.js, TypeScript (strict), the official MongoDB Node.js driver, Better Auth (MongoDB adapter + JWT/JWKS plugin), Zod, Multer, Pino, Helmet, and Stripe Checkout.
 
 ## Key Features
-- **Better Auth + MongoDB Adapter + JWT Plugin**: Email/password registration and login, JWKS endpoint at `/api/auth/jwks`, session persistence, and custom donor fields (`role`, `status`, `avatar`, `bloodGroup`, `district`, `upazila`, `isAvailable`, `lastDonationDate`).
-- **Role-Based Access Control (RBAC)**: Strict enforcement of `donor`, `volunteer`, and `admin` permissions plus live database `active`/`blocked` status checks on every protected request.
-- **Atomic Donation Claim**: Single MongoDB conditional update prevents double-claiming (`409 Conflict`).
-- **Funding & SSLCOMMERZ Sandbox**: Integer poisha storage, server-side validation, and idempotent IPN/callback handling.
-- **AI Blood Donation Chatbot**: Server-side Gemini/OpenAI adapter with clearly labelled curated fallback and medical disclaimer.
 
-## Local Setup
+- **Authentication & JWT verification** — Better Auth mounted at `/api/auth/*` with email/password sign-up and sign-in. Protected business APIs verify Bearer JWTs cryptographically against the Better Auth JWKS endpoint using `jose`, then load the live user record from MongoDB so role and `active`/`blocked` status changes take effect immediately.
+- **Role-based access control** — `donor`, `volunteer`, and `admin`. New registrations are always forced to `donor` + `active`. Volunteers can view and filter all donation requests and update status only (per PDF Section 4.3); admin-only actions cover user management, role changes, request overrides, deletions, audit logs, and the contact inbox. Guards prevent blocking yourself or removing the last active admin.
+- **Donation request lifecycle** — validated fields (real calendar date, `HH:mm` time, valid district/upazila, blood group), `pending` → `inprogress` → `done` / `canceled` state machine, requester/donor kept as separate identities, atomic single-document claim (`POST /api/donation-requests/:id/claim`) that returns `409 Conflict` on a race, status history, notifications, and audit logs. Owner edit/delete is restricted to `pending` requests; public listing returns `pending` requests only and strips private fields (request message, emails, exact address).
+- **Donor search** — public search by blood group, district, and upazila across 64 districts and 495 upazilas with optional compatible blood groups and an `availableNow` filter based on the 120-day donation interval. Never returns emails, phone numbers, or inactive/blocked donors.
+- **Funding via Stripe Checkout** — amounts stored as integer `amountPoisha`; checkout sessions are created server-side in BDT. A funding row becomes `paid` **only** after a signature-verified Stripe webhook (`checkout.session.completed` / `async_payment_succeeded`), never from a browser redirect. Duplicate webhook deliveries are handled idempotently. Totals count verified `paid` rows only.
+- **Contact form, notifications, and audit logs** — validated contact messages, admin contact inbox, per-user notifications with ownership checks, and an admin audit trail of role, status, request, and deletion events.
+- **AI Blood Donation Chatbot** — educational answers about eligibility, preparation, the donation process, and aftercare. Supports Gemini or OpenAI through a lightweight fetch adapter, or a curated FAQ fallback when no key is configured. Every reply includes a medical disclaimer; the API never claims a live AI response unless one was actually produced.
+- **ImageBB avatar uploads** — Multer memory upload with MIME allow-list, magic-byte signature verification, 2 MB size cap, 15-second ImageBB timeout, and a dedicated rate limiter.
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
+
+| Variable | Purpose |
+| --- | --- |
+| `NODE_ENV`, `PORT` | Runtime mode and port |
+| `CLIENT_ORIGIN` | Allowed CORS origin of the Next.js client |
+| `API_PUBLIC_URL`, `BETTER_AUTH_URL` | Public URLs used for Better Auth and callbacks |
+| `BETTER_AUTH_SECRET` | Secret (≥32 chars in production) |
+| `MONGODB_URI`, `MONGODB_DB_NAME` | MongoDB Atlas/connection string and database name |
+| `IMGBB_API_KEY` | ImageBB API key for avatar uploads |
+| `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | `none` (curated fallback), `gemini`, or `openai` |
+| `PAYMENT_PROVIDER`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe Checkout configuration (server-only) |
+| `CONTACT_PHONE`, `CONTACT_EMAIL` | Public contact details served by `/api/contact/info` (optional) |
+
+## Local Development
+
 ```bash
-cp .env.example .env
 npm install
+cp .env.example .env
 npm run dev
 ```
 
 ## Build & Test
+
 ```bash
 npm run typecheck
 npm run build
 npm test
 ```
 
+## Stripe Webhook
+
+Point a Stripe webhook endpoint at `POST https://<api-host>/api/funding/stripe/webhook` with events:
+
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `checkout.session.async_payment_failed`
+- `checkout.session.expired`
+
+The webhook route is mounted with `express.raw()` before the JSON body parser so the signature can be verified against the raw request body.
+
 ## Promoting an Examiner Admin Account
-1. Register the examiner account via `/register`.
-2. Run:
+
+The public API never allows self-promotion to admin. After registering the account through `/register`, run:
+
 ```bash
 npm run promote-admin -- examiner@example.com
 ```
-Never commit real admin passwords or `.env` files.
+
+Admin credentials and `.env` files must never be committed or published.
+
+## API Surface (summary)
+
+- `GET /api/health`, `GET /api/public/stats`
+- `ALL /api/auth/*` (Better Auth), `GET /api/auth/jwks`, `GET /api/auth/token`
+- `GET/PATCH /api/users/me`, `POST /api/uploads/avatar`
+- `GET /api/admin/users`, `PATCH /api/admin/users/:id/status`, `PATCH /api/admin/users/:id/role`, `GET /api/admin/audit-logs`
+- `GET/POST /api/donation-requests`, `GET/PATCH/DELETE /api/donation-requests/:id`, `POST /api/donation-requests/:id/claim`, `PATCH /api/donation-requests/:id/status`
+- `GET /api/donors/search`, `GET /api/dashboard/summary`, `GET /api/dashboard/donation-trends`
+- `GET /api/funding`, `POST /api/funding/checkout`, `POST /api/funding/stripe/webhook`
+- `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
+- `GET /api/contact/info`, `POST /api/contact`, `GET /api/contact/messages`, `PATCH /api/contact/messages/:id`
+- `POST /api/chatbot/messages`
