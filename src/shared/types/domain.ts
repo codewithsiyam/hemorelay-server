@@ -4,6 +4,7 @@ import type { BloodGroup } from "../data/bangladesh.js";
 export type UserRole = "donor" | "volunteer" | "admin";
 export type UserStatus = "active" | "blocked";
 export type DonationStatus = "pending" | "inprogress" | "done" | "canceled";
+export type FundingProvider = "stripe";
 export type FundingStatus = "pending" | "paid" | "failed" | "canceled";
 
 export interface AuthUserDoc {
@@ -65,7 +66,7 @@ export interface FundingDoc {
   userEmail: string;
   amountPoisha: number;
   currency: "BDT";
-  provider: "sslcommerz" | "stripe";
+  provider: FundingProvider;
   transactionId: string;
   providerRef?: string | null;
   status: FundingStatus;

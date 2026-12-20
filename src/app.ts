@@ -23,6 +23,9 @@ import { errorHandler } from "./middlewares/errorHandler.js";
 export function createApp() {
   const app = express();
 
+  // Required on Vercel / reverse proxies so rate limiting uses the real client IP
+  app.set("trust proxy", 1);
+
   app.use(helmetMiddleware());
   app.use(
     cors({
@@ -34,7 +37,18 @@ export function createApp() {
   );
 
   if (env.NODE_ENV !== "test" && !process.env.VERCEL) {
-    app.use(pinoHttp());
+    app.use(
+      pinoHttp({
+        redact: {
+          paths: [
+            "req.headers.authorization",
+            "req.headers.cookie",
+            "res.headers['set-cookie']",
+          ],
+          censor: "[redacted]",
+        },
+      })
+    );
   }
 
   // Root welcome
@@ -57,14 +71,17 @@ export function createApp() {
       data: {
         status: health.healthy ? "ok" : "degraded",
         database: health.healthy ? "connected" : "disconnected",
-        ...(health.error ? { reason: health.error } : {}),
         timestamp: new Date().toISOString(),
       },
     });
   });
 
+  // Only throttle credential endpoints; JWT/JWKS/session traffic must not share this bucket
+  app.use("/api/auth/sign-in", authRateLimiter);
+  app.use("/api/auth/sign-up", authRateLimiter);
+
   // Better Auth handler MUST be mounted before express.json()
-  app.all("/api/auth/*splat", authRateLimiter, toNodeHandler(getAuth()));
+  app.all("/api/auth/*splat", toNodeHandler(getAuth()));
 
   // Stripe webhook requires raw body for signature verification
   app.use("/api/funding/stripe/webhook", express.raw({ type: "application/json" }));

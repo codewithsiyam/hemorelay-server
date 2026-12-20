@@ -33,6 +33,17 @@ export const chatbotRateLimiter = rateLimit({
   },
 });
 
+export const uploadRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: "RATE_LIMITED", message: "Too many uploads. Please try again later." },
+  },
+});
+
 export const contactRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,

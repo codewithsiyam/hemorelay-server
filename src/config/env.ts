@@ -25,8 +25,8 @@ const envSchema = z.object({
   PAYMENT_PROVIDER: z.enum(["stripe"]).default("stripe"),
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
-  CONTACT_PHONE: z.string().default("+880-1700-000000"),
-  CONTACT_EMAIL: z.string().email().default("support@hemorelay.org"),
+  CONTACT_PHONE: z.string().trim().default(""),
+  CONTACT_EMAIL: z.union([z.string().trim().email(), z.literal("")]).default(""),
   DONATION_COOLDOWN_DAYS: z.coerce.number().int().positive().default(120),
 });
 

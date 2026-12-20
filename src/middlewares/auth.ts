@@ -150,6 +150,9 @@ export function requireRoles(...roles: UserRole[]) {
     if (!req.user) {
       return next(unauthorized("Authentication required"));
     }
+    if (req.user.status !== "active") {
+      return next(forbidden("Your account is blocked. Contact an administrator."));
+    }
     if (!roles.includes(req.user.role)) {
       return next(forbidden("Insufficient role permissions"));
     }
