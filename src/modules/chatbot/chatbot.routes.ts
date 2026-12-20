@@ -62,7 +62,11 @@ const CURATED_KB: CuratedEntry[] = [
 function matchCuratedFallback(message: string): { reply: string; topic: string; source: string } {
   const lower = message.toLowerCase();
   for (const entry of CURATED_KB) {
-    if (entry.keywords.some((kw) => lower.includes(kw))) {
+    if (
+      entry.keywords.some((kw) =>
+        kw === "age" ? /\bage\b/.test(lower) : lower.includes(kw)
+      )
+    ) {
       return { reply: entry.answer, topic: entry.topic, source: entry.source };
     }
   }
@@ -90,6 +94,7 @@ async function callLiveAiProvider(message: string): Promise<string | null> {
           contents: [{ parts: [{ text: `${systemPrompt}\n\nUser question: ${message}` }] }],
           generationConfig: { maxOutputTokens: 250, temperature: 0.3 },
         }),
+        signal: AbortSignal.timeout(8000),
       }
     );
     if (!res.ok) return null;
@@ -115,6 +120,7 @@ async function callLiveAiProvider(message: string): Promise<string | null> {
           { role: "user", content: message },
         ],
       }),
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as {
