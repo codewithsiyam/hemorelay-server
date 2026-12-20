@@ -4,9 +4,11 @@ import multer from "multer";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
-import { requireAuth, requireRoles } from "../../middlewares/auth.js";
+import { requireActiveUser, requireAuth, requireRoles } from "../../middlewares/auth.js";
+import { uploadRateLimiter } from "../../middlewares/rateLimiter.js";
 import { BLOOD_GROUPS, isValidDistrictUpazila } from "../../shared/data/bangladesh.js";
 import { badRequest, conflict, notFound, serviceUnavailable } from "../../shared/errors/AppError.js";
+import { parsePositiveInt } from "../../shared/utils/http.js";
 import type { AuthUserDoc, UserRole, UserStatus } from "../../shared/types/domain.js";
 
 const router = Router();
@@ -23,10 +25,38 @@ const upload = multer({
   },
 });
 
+/** Verify the uploaded bytes actually match an allowed image type (defeats spoofed mimetypes). */
+function hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {
+  if (buffer.length < 12) return false;
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng =
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+  const isWebp =
+    buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buffer.subarray(8, 12).toString("ascii") === "WEBP";
+  if (mimetype === "image/jpeg") return isJpeg;
+  if (mimetype === "image/png") return isPng;
+  if (mimetype === "image/webp") return isWebp;
+  return false;
+}
+
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .refine((value) => /^https?:\/\//i.test(value), "Avatar URL must use http or https");
+
 const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2).max(100).optional(),
-    avatar: z.string().url().or(z.literal("")).optional(),
+    avatar: z.union([z.literal(""), httpUrlSchema]).optional(),
     bloodGroup: z.enum(BLOOD_GROUPS).optional(),
     district: z.string().trim().min(2).optional(),
     upazila: z.string().trim().min(2).optional(),
@@ -58,19 +88,23 @@ function serializeUser(doc: AuthUserDoc) {
   };
 }
 
-// POST /api/uploads/avatar (public for registration + profile)
+// POST /api/uploads/avatar (registration needs this before login; rate-limited + magic-byte verified)
 router.post(
   "/uploads/avatar",
+  uploadRateLimiter,
   upload.single("avatar"),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.file) {
         throw badRequest("Avatar image file is required");
       }
+      if (!hasValidImageSignature(req.file.buffer, req.file.mimetype)) {
+        throw badRequest("Uploaded file is not a valid JPEG, PNG, or WebP image");
+      }
       if (!env.IMGBB_API_KEY) {
         throw serviceUnavailable(
           "IMGBB_NOT_CONFIGURED",
-          "ImageBB API key is not configured on the server. You may paste a direct image URL or configure IMGBB_API_KEY."
+          "Image uploads are temporarily unavailable. Please paste a direct https image URL instead."
         );
       }
 
@@ -82,6 +116,7 @@ router.post(
         {
           method: "POST",
           body: formData,
+          signal: AbortSignal.timeout(15000),
         }
       );
 
@@ -111,7 +146,11 @@ router.get("/users/me", requireAuth, async (req: Request, res: Response) => {
 });
 
 // PATCH /api/users/me (email is strictly immutable)
-router.patch("/users/me", requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+router.patch(
+  "/users/me",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = updateProfileSchema.parse(req.body);
     const current = req.user!;
@@ -154,9 +193,9 @@ router.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const status = typeof req.query.status === "string" ? req.query.status : "";
-      const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+      const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
+      const page = parsePositiveInt(req.query.page, 1, 100000);
+      const limit = parsePositiveInt(req.query.limit, 10, 50);
 
       const filter: Record<string, unknown> = {};
       if (status === "active" || status === "blocked") {
