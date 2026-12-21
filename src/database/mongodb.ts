@@ -3,11 +3,15 @@ import { env } from "../config/env.js";
 import type {
   AuditLogDoc,
   AuthUserDoc,
+  BloodDriveDoc,
+  BloodDriveRegistrationDoc,
   ContactMessageDoc,
   DonationRequestDoc,
   DonationStatusHistoryDoc,
+  FeedbackDoc,
   FundingDoc,
   NotificationDoc,
+  ReportDoc,
 } from "../shared/types/domain.js";
 
 let client: MongoClient | null = null;
@@ -92,6 +96,11 @@ export const collections = {
     getDb().collection<ContactMessageDoc>("contactMessages"),
   notifications: (): Collection<NotificationDoc> =>
     getDb().collection<NotificationDoc>("notifications"),
+  feedback: (): Collection<FeedbackDoc> => getDb().collection<FeedbackDoc>("feedback"),
+  bloodDrives: (): Collection<BloodDriveDoc> => getDb().collection<BloodDriveDoc>("bloodDrives"),
+  bloodDriveRegistrations: (): Collection<BloodDriveRegistrationDoc> =>
+    getDb().collection<BloodDriveRegistrationDoc>("bloodDriveRegistrations"),
+  reports: (): Collection<ReportDoc> => getDb().collection<ReportDoc>("reports"),
 };
 
 export async function ensureIndexes(database: Db): Promise<void> {
@@ -107,5 +116,14 @@ export async function ensureIndexes(database: Db): Promise<void> {
     database.collection("auditLogs").createIndex({ createdAt: -1 }),
     database.collection("contactMessages").createIndex({ createdAt: -1 }),
     database.collection("notifications").createIndex({ userId: 1, createdAt: -1 }),
+    database.collection("feedback").createIndex({ requestId: 1 }, { unique: true }),
+    database.collection("feedback").createIndex({ donorId: 1, createdAt: -1 }),
+    database.collection("bloodDrives").createIndex({ status: 1, date: 1, startTime: 1 }),
+    database
+      .collection("bloodDriveRegistrations")
+      .createIndex({ driveId: 1, userId: 1 }, { unique: true }),
+    database.collection("bloodDriveRegistrations").createIndex({ userId: 1, createdAt: -1 }),
+    database.collection("reports").createIndex({ status: 1, createdAt: -1 }),
+    database.collection("reports").createIndex({ targetType: 1, targetId: 1 }),
   ]);
 }

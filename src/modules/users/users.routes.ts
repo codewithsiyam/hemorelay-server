@@ -53,6 +53,11 @@ const httpUrlSchema = z
   .url()
   .refine((value) => /^https?:\/\//i.test(value), "Avatar URL must use http or https");
 
+const pauseDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Pause date must be YYYY-MM-DD");
+
 const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2).max(100).optional(),
@@ -61,8 +66,28 @@ const updateProfileSchema = z
     district: z.string().trim().min(2).optional(),
     upazila: z.string().trim().min(2).optional(),
     isAvailable: z.boolean().optional(),
+    /** Empty string or null clears the pause. */
+    pausedUntil: z.union([pauseDateSchema, z.literal(""), z.null()]).optional(),
   })
   .strict();
+
+function todayDhaka(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(new Date());
+}
+
+function isRealDateString(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
 
 function buildUserIdFilter(id: string) {
   const filters: Record<string, unknown>[] = [{ id }];
@@ -72,7 +97,20 @@ function buildUserIdFilter(id: string) {
   return { $or: filters };
 }
 
+function getCooldownDates(doc: AuthUserDoc) {
+  const lastDate = doc.lastDonationDate ? new Date(doc.lastDonationDate) : null;
+  const nextDate = lastDate
+    ? new Date(lastDate.getTime() + env.DONATION_COOLDOWN_DAYS * 24 * 60 * 60 * 1000)
+    : null;
+  return {
+    lastDonationDate: lastDate ? lastDate.toISOString() : null,
+    nextEligibleDate: nextDate ? nextDate.toISOString() : null,
+  };
+}
+
 function serializeUser(doc: AuthUserDoc) {
+  const today = todayDhaka();
+  const pausedUntil = doc.pausedUntil ?? null;
   return {
     id: doc.id ?? doc._id?.toString() ?? "",
     name: doc.name,
@@ -84,6 +122,9 @@ function serializeUser(doc: AuthUserDoc) {
     district: doc.district ?? "Dhaka",
     upazila: doc.upazila ?? "Dhanmondi",
     isAvailable: doc.isAvailable ?? true,
+    pausedUntil,
+    isPaused: Boolean(pausedUntil && pausedUntil >= today),
+    ...getCooldownDates(doc),
     createdAt: doc.createdAt ?? null,
   };
 }
@@ -173,6 +214,18 @@ router.patch(
     if (parsed.district !== undefined) updateFields.district = parsed.district;
     if (parsed.upazila !== undefined) updateFields.upazila = parsed.upazila;
     if (parsed.isAvailable !== undefined) updateFields.isAvailable = parsed.isAvailable;
+    if (parsed.pausedUntil !== undefined) {
+      const pauseValue = parsed.pausedUntil || null;
+      if (pauseValue !== null) {
+        if (!isRealDateString(pauseValue)) {
+          throw badRequest("Pause date must be a real calendar date in YYYY-MM-DD format");
+        }
+        if (pauseValue < todayDhaka()) {
+          throw badRequest("Pause end date cannot be in the past");
+        }
+      }
+      updateFields.pausedUntil = pauseValue;
+    }
 
     const users = collections.users();
     await users.updateOne(buildUserIdFilter(current.id), { $set: updateFields });
@@ -184,6 +237,56 @@ router.patch(
     next(err);
   }
 });
+
+// GET /api/users/me/impact (donor milestone badges + certificate totals from real completed donations)
+router.get(
+  "/users/me/impact",
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = req.user!;
+      const completedFilter = { status: "done" as const, deletedAt: null, donorId: user.id };
+      const [completed, latest, feedbackAgg] = await Promise.all([
+        collections.donationRequests().countDocuments(completedFilter),
+        collections
+          .donationRequests()
+          .find(completedFilter, { projection: { donationDate: 1, updatedAt: 1, recipientName: 1 } })
+          .sort({ updatedAt: -1 })
+          .limit(1)
+          .next(),
+        collections
+          .feedback()
+          .aggregate<{ avg: number | null; count: number }>([
+            { $match: { donorId: user.id } },
+            {
+              $group: {
+                _id: null,
+                avg: { $avg: "$rating" },
+                count: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+
+      const feedback = feedbackAgg[0];
+      res.json({
+        success: true,
+        data: {
+          completedDonations: completed,
+          livesImpacted: completed * 3,
+          lastCompletedAt: latest?.updatedAt ?? null,
+          lastDonationDate: user.lastDonationDate,
+          nextEligibleDate: user.nextEligibleDate,
+          feedbackCount: feedback?.count ?? 0,
+          averageRating: feedback?.avg != null ? Math.round(feedback.avg * 10) / 10 : null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // GET /api/admin/users?status=&q=&page=&limit=
 router.get(

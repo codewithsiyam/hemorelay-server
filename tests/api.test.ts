@@ -7,9 +7,11 @@ import { isPaymentProviderConfigured } from "../src/modules/funding/funding.rout
 import {
   isAllowedTransition,
   isNotPastDate,
+  isPausedOnDate,
   isValidDateString,
   isValidTimeString,
   serializeRequest,
+  todayDhakaDate,
 } from "../src/modules/donations/donations.routes.js";
 import { parsePositiveInt } from "../src/shared/utils/http.js";
 import type { DonationRequestDoc } from "../src/shared/types/domain.js";
@@ -145,6 +147,46 @@ describe("HEMORELAY API Core Security & Validation", () => {
 
     const maskedView = serializeRequest(doc, true, { showEmails: false }) as Record<string, unknown>;
     expect(maskedView).not.toHaveProperty("requesterEmail");
+
+    // Legacy documents without urgency get safe defaults in both scopes.
+    expect(publicView.urgency).toBe("normal");
+    expect(publicView.unitsNeeded).toBe(1);
+    expect(privateView.urgency).toBe("normal");
+  });
+
+  it("handles urgency/units fields and temporary donor pause date semantics", () => {
+    expect(todayDhakaDate(new Date("2026-01-01T20:00:00Z"))).toBe("2026-01-02");
+    expect(isPausedOnDate("2026-01-10", "2026-01-10")).toBe(true);
+    expect(isPausedOnDate("2026-01-11", "2026-01-10")).toBe(true);
+    expect(isPausedOnDate("2026-01-09", "2026-01-10")).toBe(false);
+    expect(isPausedOnDate(null, "2026-01-10")).toBe(false);
+    expect(isPausedOnDate(undefined, "2026-01-10")).toBe(false);
+  });
+
+  it("protects new feedback, reports, blood-drive and analytics endpoints", async () => {
+    const feedbackRes = await request(app).get(
+      "/api/donation-requests/507f1f77bcf86cd799439011/feedback"
+    );
+    expect(feedbackRes.status).toBe(401);
+
+    const reportRes = await request(app).post("/api/reports").send({
+      targetType: "donationRequest",
+      targetId: "507f1f77bcf86cd799439011",
+      reason: "Spam",
+    });
+    expect(reportRes.status).toBe(401);
+
+    const adminReportsRes = await request(app).get("/api/admin/reports");
+    expect(adminReportsRes.status).toBe(401);
+
+    const driveCreateRes = await request(app).post("/api/blood-drives").send({});
+    expect(driveCreateRes.status).toBe(401);
+
+    const analyticsRes = await request(app).get("/api/dashboard/analytics");
+    expect(analyticsRes.status).toBe(401);
+
+    const impactRes = await request(app).get("/api/users/me/impact");
+    expect(impactRes.status).toBe(401);
   });
 
   it("parses pagination integers safely and rejects Infinity/float injection", () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { collections } from "../../database/mongodb.js";
 import { optionalAuth, requireActiveUser, requireAuth } from "../../middlewares/auth.js";
 import { BLOOD_GROUPS, DISTRICTS, isValidDistrictUpazila } from "../../shared/data/bangladesh.js";
+import { getCompatibleDonorGroups } from "../../shared/data/bloodCompatibility.js";
 import {
   badRequest,
   conflict,
@@ -12,11 +13,27 @@ import {
   unauthorized,
 } from "../../shared/errors/AppError.js";
 import { parsePositiveInt } from "../../shared/utils/http.js";
-import type { DonationRequestDoc, DonationStatus } from "../../shared/types/domain.js";
+import type {
+  DonationRequestDoc,
+  DonationStatus,
+  FeedbackDoc,
+  RequestUrgency,
+} from "../../shared/types/domain.js";
 
 const router = Router();
 
 const DONATION_STATUSES: readonly DonationStatus[] = ["pending", "inprogress", "done", "canceled"];
+const REQUEST_URGENCIES: readonly RequestUrgency[] = ["normal", "urgent", "critical"];
+
+/** Today's calendar date (YYYY-MM-DD) in Bangladesh time. */
+export function todayDhakaDate(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(now);
+}
+
+/** True when a donor profile is paused for today or a future date. */
+export function isPausedOnDate(pausedUntil: string | null | undefined, today: string): boolean {
+  return Boolean(pausedUntil && pausedUntil >= today);
+}
 
 /** Real calendar date in YYYY-MM-DD form. */
 export function isValidDateString(value: string): boolean {
@@ -70,10 +87,19 @@ const createRequestSchema = z
       .refine(isNotPastDate, "Donation date cannot be in the past"),
     donationTime: z.string().refine(isValidTimeString, "Time must be a valid 24-hour HH:mm value"),
     requestMessage: z.string().trim().min(5).max(1000),
+    urgency: z.enum(["normal", "urgent", "critical"]).optional(),
+    unitsNeeded: z.coerce.number().int().min(1).max(10).optional(),
   })
   .strict();
 
 const updateRequestSchema = createRequestSchema.partial().strict();
+
+const feedbackSchema = z
+  .object({
+    rating: z.coerce.number().int().min(1).max(5),
+    message: z.string().trim().max(600).optional().default(""),
+  })
+  .strict();
 
 const updateStatusSchema = z
   .object({
@@ -100,6 +126,8 @@ const PUBLIC_FIELDS = [
   "bloodGroup",
   "donationDate",
   "donationTime",
+  "urgency",
+  "unitsNeeded",
   "status",
   "createdAt",
   "updatedAt",
@@ -123,6 +151,8 @@ export function serializeRequest(
     bloodGroup: doc.bloodGroup,
     donationDate: doc.donationDate,
     donationTime: doc.donationTime,
+    urgency: doc.urgency ?? "normal",
+    unitsNeeded: doc.unitsNeeded ?? 1,
     status: doc.status,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -157,6 +187,11 @@ router.get("/", optionalAuth, async (req: Request, res: Response, next: NextFunc
     const statusParam = typeof req.query.status === "string" ? req.query.status : "";
     const bloodGroup = typeof req.query.bloodGroup === "string" ? req.query.bloodGroup : "";
     const district = typeof req.query.district === "string" ? req.query.district : "";
+    const urgencyParam =
+      typeof req.query.urgency === "string" &&
+      (REQUEST_URGENCIES as readonly string[]).includes(req.query.urgency)
+        ? req.query.urgency
+        : "";
     const sortParam = req.query.sort === "urgent" ? "urgent" : "latest";
     const page = parsePositiveInt(req.query.page, 1, 100000);
     const limit = parsePositiveInt(req.query.limit, 10, 50);
@@ -203,6 +238,9 @@ router.get("/", optionalAuth, async (req: Request, res: Response, next: NextFunc
     }
     if (district && (DISTRICTS as readonly string[]).includes(district)) {
       filter.recipientDistrict = district;
+    }
+    if (urgencyParam) {
+      filter.urgency = urgencyParam;
     }
 
     const sortOrder: Record<string, 1 | -1> =
@@ -317,6 +355,8 @@ router.post(
         donationDate: parsed.donationDate,
         donationTime: parsed.donationTime,
         requestMessage: parsed.requestMessage,
+        urgency: parsed.urgency ?? "normal",
+        unitsNeeded: parsed.unitsNeeded ?? 1,
         status: "pending",
         donorId: null,
         donorName: null,
@@ -338,6 +378,56 @@ router.post(
         reason: "Donation request created",
         createdAt: now,
       });
+
+      // Smart donor matching: notify compatible, active, available and non-paused
+      // donors in the same district. Notification insert failures must not fail creation.
+      try {
+        const compatibleGroups = getCompatibleDonorGroups(doc.bloodGroup);
+        const today = todayDhakaDate(now);
+        const matchedDonors = await collections
+          .users()
+          .find(
+            {
+              role: "donor",
+              status: "active",
+              isAvailable: { $ne: false },
+              bloodGroup: { $in: [...compatibleGroups] },
+              district: doc.recipientDistrict,
+              pausedUntil: { $not: { $gte: today } },
+              $or: [{ id: { $ne: user.id } }, { id: { $exists: false } }],
+            },
+            { projection: { id: 1, _id: 1, email: 1 } }
+          )
+          .limit(100)
+          .toArray();
+
+        const matchTargets = new Set<string>();
+        for (const donor of matchedDonors) {
+          const targetId = donor.id ?? donor._id?.toString() ?? "";
+          if (targetId && targetId !== user.id) matchTargets.add(targetId);
+        }
+
+        if (matchTargets.size > 0) {
+          const urgencyLabel =
+            doc.urgency === "critical"
+              ? "Critical"
+              : doc.urgency === "urgent"
+                ? "Urgent"
+                : "New";
+          await collections.notifications().insertMany(
+            [...matchTargets].map((userId) => ({
+              userId,
+              type: "request_match" as const,
+              title: `${urgencyLabel} ${doc.bloodGroup} blood request near you`,
+              message: `${doc.requesterName} needs ${doc.unitsNeeded ?? 1} unit(s) for ${doc.recipientName} at ${doc.hospitalName}, ${doc.recipientUpazila}, ${doc.recipientDistrict} on ${doc.donationDate} at ${doc.donationTime}.`,
+              readAt: null,
+              createdAt: now,
+            }))
+          );
+        }
+      } catch (matchErr) {
+        console.error("Smart donor matching notification failed:", matchErr);
+      }
 
       res.status(201).json({ success: true, data: serializeRequest(doc, true) });
     } catch (err) {
@@ -651,6 +741,132 @@ router.patch(
 
       const updated = await col.findOne({ _id: existing._id });
       res.json({ success: true, data: updated ? serializeRequest(updated, true) : null });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/donation-requests/:id/feedback (requester, assigned donor, admin, volunteer)
+router.get(
+  "/:id/feedback",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      if (!ObjectId.isValid(id)) throw badRequest("Invalid donation request ID");
+
+      const request = await collections
+        .donationRequests()
+        .findOne({ _id: new ObjectId(id), deletedAt: null });
+      if (!request) throw notFound("Donation request not found");
+
+      const user = req.user!;
+      const isPrivileged = user.role === "admin" || user.role === "volunteer";
+      if (
+        request.requesterId !== user.id &&
+        request.donorId !== user.id &&
+        !isPrivileged
+      ) {
+        throw forbidden("Only the requester, assigned donor, or staff can view feedback");
+      }
+
+      const feedback = await collections.feedback().findOne({ requestId: request._id! });
+      res.json({
+        success: true,
+        data: {
+          feedback: feedback
+            ? {
+                id: feedback._id?.toString() ?? "",
+                requestId: feedback.requestId.toString(),
+                donorId: feedback.donorId,
+                rating: feedback.rating,
+                message: feedback.message,
+                createdAt: feedback.createdAt,
+              }
+            : null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/donation-requests/:id/feedback (requester only, after a completed donation)
+router.post(
+  "/:id/feedback",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      if (!ObjectId.isValid(id)) throw badRequest("Invalid donation request ID");
+
+      const parsed = feedbackSchema.parse(req.body);
+      const request = await collections
+        .donationRequests()
+        .findOne({ _id: new ObjectId(id), deletedAt: null });
+      if (!request) throw notFound("Donation request not found");
+
+      const user = req.user!;
+      if (request.requesterId !== user.id) {
+        throw forbidden("Only the requester can leave feedback for this donation");
+      }
+      if (request.status !== "done" || !request.donorId) {
+        throw conflict("Feedback can only be submitted after the donation is completed");
+      }
+
+      const existing = await collections.feedback().findOne({ requestId: request._id! });
+      if (existing) {
+        throw conflict("Feedback has already been submitted for this donation");
+      }
+
+      const now = new Date();
+      const feedback: FeedbackDoc = {
+        requestId: request._id!,
+        requesterId: user.id,
+        donorId: request.donorId,
+        rating: parsed.rating,
+        message: parsed.message ?? "",
+        createdAt: now,
+      };
+
+      try {
+        const inserted = await collections.feedback().insertOne(feedback);
+        feedback._id = inserted.insertedId;
+      } catch (err) {
+        if (err instanceof Error && "code" in err && (err as { code?: number }).code === 11000) {
+          throw conflict("Feedback has already been submitted for this donation");
+        }
+        throw err;
+      }
+
+      await collections.notifications().insertOne({
+        userId: request.donorId,
+        type: "feedback_received",
+        title: `You received a ${feedback.rating}-star thank-you`,
+        message: `${request.requesterName} rated your donation for ${request.recipientName} ${feedback.rating}/5${
+          feedback.message ? `: “${feedback.message.slice(0, 160)}”` : "."
+        }`,
+        readAt: null,
+        createdAt: now,
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          feedback: {
+            id: feedback._id?.toString() ?? "",
+            requestId: feedback.requestId.toString(),
+            donorId: feedback.donorId,
+            rating: feedback.rating,
+            message: feedback.message,
+            createdAt: feedback.createdAt,
+          },
+        },
+      });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
+import { ObjectId } from "mongodb";
 import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
 import { requireAuth, requireRoles } from "../../middlewares/auth.js";
@@ -33,10 +34,13 @@ router.get("/donors/search", async (req: Request, res: Response, next: NextFunct
     const page = parsePositiveInt(req.query.page, 1, 100000);
     const limit = parsePositiveInt(req.query.limit, 50, 100);
 
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(new Date());
     const filter: Record<string, unknown> = {
       role: "donor",
       status: "active",
       isAvailable: { $ne: false },
+      // Temporary pause / vacation mode: hide donors whose pause date is today or later.
+      pausedUntil: { $not: { $gte: today } },
     };
     if (bloodGroup) {
       if (includeCompatible) {
@@ -261,6 +265,162 @@ router.get(
             total: row.total,
             completed: row.completed,
           })),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/dashboard/analytics (Admin & Volunteer response analytics)
+router.get(
+  "/dashboard/analytics",
+  requireAuth,
+  requireRoles("admin", "volunteer"),
+  async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const requests = collections.donationRequests();
+      const [total, statusAgg, districtAgg, claimAgg, donorAgg, feedbackAgg] =
+        await Promise.all([
+          requests.countDocuments({ deletedAt: null }),
+          requests
+            .aggregate<{ _id: string; count: number }>([
+              { $match: { deletedAt: null } },
+              { $group: { _id: "$status", count: { $sum: 1 } } },
+            ])
+            .toArray(),
+          requests
+            .aggregate<{ _id: string; count: number }>([
+              { $match: { deletedAt: null } },
+              { $group: { _id: "$recipientDistrict", count: { $sum: 1 } } },
+              { $sort: { count: -1, _id: 1 } },
+              { $limit: 8 },
+            ])
+            .toArray(),
+          collections
+            .statusHistory()
+            .aggregate<{ _id: ObjectId; firstClaimedAt: Date }>([
+              { $match: { toStatus: "inprogress" } },
+              { $group: { _id: "$requestId", firstClaimedAt: { $min: "$createdAt" } } },
+            ])
+            .toArray(),
+          requests
+            .aggregate<{ _id: string; completed: number }>([
+              { $match: { status: "done", deletedAt: null, donorId: { $ne: null } } },
+              { $group: { _id: "$donorId", completed: { $sum: 1 } } },
+              { $sort: { completed: -1, _id: 1 } },
+              { $limit: 5 },
+            ])
+            .toArray(),
+          collections
+            .feedback()
+            .aggregate<{ _id: null; avg: number | null; count: number }>([
+              { $group: { _id: null, avg: { $avg: "$rating" }, count: { $sum: 1 } } },
+            ])
+            .toArray(),
+        ]);
+
+      const statusCounts = { pending: 0, inprogress: 0, done: 0, canceled: 0 };
+      for (const row of statusAgg) {
+        if (row._id in statusCounts) {
+          statusCounts[row._id as keyof typeof statusCounts] = row.count;
+        }
+      }
+
+      // Average time between request creation and first claim (hours).
+      let avgResponseHours: number | null = null;
+      if (claimAgg.length > 0) {
+        const claimedIds = claimAgg
+          .map((row) => row._id)
+          .filter((value) => value instanceof ObjectId);
+        const claimedRequests = await requests
+          .find(
+            { _id: { $in: claimedIds }, deletedAt: null },
+            { projection: { createdAt: 1 } }
+          )
+          .toArray();
+        const createdById = new Map(
+          claimedRequests.map((doc) => [doc._id!.toString(), doc.createdAt.getTime()])
+        );
+        const hours: number[] = [];
+        for (const row of claimAgg) {
+          const createdMs = createdById.get(row._id.toString());
+          const claimedMs = row.firstClaimedAt?.getTime();
+          if (createdMs !== undefined && claimedMs !== undefined && claimedMs >= createdMs) {
+            hours.push((claimedMs - createdMs) / 3_600_000);
+          }
+        }
+        if (hours.length > 0) {
+          avgResponseHours =
+            Math.round((hours.reduce((sum, value) => sum + value, 0) / hours.length) * 10) / 10;
+        }
+      }
+
+      // Top donors: resolve auth user ids to public-safe names/groups only.
+      const donorIds = donorAgg.map((row) => row._id).filter(Boolean);
+      const objectIds = donorIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+      const donorDocs =
+        donorIds.length > 0
+          ? await collections
+              .users()
+              .find(
+                {
+                  $or: [
+                    { id: { $in: donorIds } },
+                    ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
+                  ],
+                },
+                {
+                  projection: {
+                    id: 1,
+                    _id: 1,
+                    name: 1,
+                    avatar: 1,
+                    image: 1,
+                    bloodGroup: 1,
+                    district: 1,
+                    upazila: 1,
+                  },
+                }
+              )
+              .toArray()
+          : [];
+      const donorById = new Map<string, (typeof donorDocs)[number]>();
+      for (const doc of donorDocs) {
+        if (doc.id) donorById.set(doc.id, doc);
+        if (doc._id) donorById.set(doc._id.toString(), doc);
+      }
+      const topDonors = donorAgg.map((row) => {
+        const doc = donorById.get(row._id);
+        return {
+          donorId: row._id,
+          name: doc?.name ?? "HEMORELAY Donor",
+          avatar: doc?.avatar ?? doc?.image ?? null,
+          bloodGroup: doc?.bloodGroup ?? "",
+          district: doc?.district ?? "",
+          upazila: doc?.upazila ?? "",
+          completed: row.completed,
+        };
+      });
+
+      const done = statusCounts.done;
+      const feedback = feedbackAgg[0];
+      res.json({
+        success: true,
+        data: {
+          totalRequests: total,
+          statusCounts,
+          completionRate: total > 0 ? Math.round((done / total) * 1000) / 10 : 0,
+          cancellationRate:
+            total > 0 ? Math.round((statusCounts.canceled / total) * 1000) / 10 : 0,
+          avgResponseHours,
+          claimedRequests: claimAgg.length,
+          topDistricts: districtAgg.map((row) => ({ district: row._id, count: row.count })),
+          topDonors,
+          feedbackCount: feedback?.count ?? 0,
+          averageRating:
+            feedback?.avg != null ? Math.round(feedback.avg * 10) / 10 : null,
         },
       });
     } catch (err) {

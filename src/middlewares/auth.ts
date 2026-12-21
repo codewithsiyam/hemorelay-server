@@ -53,6 +53,7 @@ function mapUserDoc(doc: AuthUserDoc): AuthenticatedUser {
     district: doc.district ?? "Dhaka",
     upazila: doc.upazila ?? "Savar",
     isAvailable: doc.isAvailable ?? true,
+    pausedUntil: doc.pausedUntil ?? null,
     lastDonationDate: lastDate ? lastDate.toISOString() : null,
     nextEligibleDate: nextDate ? nextDate.toISOString() : null,
   };

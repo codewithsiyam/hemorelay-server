@@ -17,6 +17,8 @@ import { fundingRouter } from "./modules/funding/funding.routes.js";
 import { chatbotRouter } from "./modules/chatbot/chatbot.routes.js";
 import { contactRouter } from "./modules/contact/contact.routes.js";
 import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
+import { drivesRouter } from "./modules/drives/drives.routes.js";
+import { reportsRouter } from "./modules/reports/reports.routes.js";
 import { apiRateLimiter, authRateLimiter } from "./middlewares/rateLimiter.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 
@@ -98,6 +100,8 @@ export function createApp() {
   app.use("/api/chatbot", chatbotRouter);
   app.use("/api/contact", contactRouter);
   app.use("/api", notificationsRouter);
+  app.use("/api/blood-drives", drivesRouter);
+  app.use("/api", reportsRouter);
 
   // 404 handler
   app.use((_req, res) => {

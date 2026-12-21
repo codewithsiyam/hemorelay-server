@@ -4,8 +4,11 @@ import type { BloodGroup } from "../data/bangladesh.js";
 export type UserRole = "donor" | "volunteer" | "admin";
 export type UserStatus = "active" | "blocked";
 export type DonationStatus = "pending" | "inprogress" | "done" | "canceled";
+export type RequestUrgency = "normal" | "urgent" | "critical";
 export type FundingProvider = "stripe";
 export type FundingStatus = "pending" | "paid" | "failed" | "canceled";
+export type BloodDriveStatus = "upcoming" | "completed" | "canceled";
+export type ReportStatus = "open" | "resolved" | "dismissed";
 
 export interface AuthUserDoc {
   _id?: ObjectId;
@@ -20,6 +23,8 @@ export interface AuthUserDoc {
   district: string;
   upazila: string;
   isAvailable?: boolean;
+  /** Donor-selected pause date (YYYY-MM-DD, Asia/Dhaka). Hidden from search until this date passes. */
+  pausedUntil?: string | null;
   lastDonationDate?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
@@ -39,6 +44,10 @@ export interface DonationRequestDoc {
   donationDate: string; // YYYY-MM-DD (Bangladesh local date)
   donationTime: string; // HH:mm
   requestMessage: string;
+  /** Requester-declared priority; defaults to normal for legacy documents. */
+  urgency?: RequestUrgency;
+  /** Number of blood bags/units needed (1-10); defaults to 1 for legacy documents. */
+  unitsNeeded?: number;
   status: DonationStatus;
   donorId: string | null;
   donorName: string | null;
@@ -81,7 +90,13 @@ export interface AuditLogDoc {
   actorId: string;
   actorRole: UserRole;
   action: string;
-  targetType: "user" | "donationRequest" | "funding";
+  targetType:
+    | "user"
+    | "donationRequest"
+    | "funding"
+    | "bloodDrive"
+    | "report"
+    | "contactMessage";
   targetId: string;
   changes: Record<string, unknown>;
   createdAt: Date;
@@ -100,10 +115,72 @@ export interface ContactMessageDoc {
 export interface NotificationDoc {
   _id?: ObjectId;
   userId: string;
-  type: "request_claimed" | "status_updated" | "role_updated" | "account_status";
+  type:
+    | "request_claimed"
+    | "status_updated"
+    | "role_updated"
+    | "account_status"
+    | "request_match"
+    | "feedback_received";
   title: string;
   message: string;
   readAt: Date | null;
+  createdAt: Date;
+}
+
+export interface FeedbackDoc {
+  _id?: ObjectId;
+  requestId: ObjectId;
+  requesterId: string;
+  donorId: string;
+  rating: number; // 1-5
+  message: string;
+  createdAt: Date;
+}
+
+export interface BloodDriveDoc {
+  _id?: ObjectId;
+  title: string;
+  district: string;
+  upazila: string;
+  venue: string;
+  address: string;
+  /** YYYY-MM-DD (Bangladesh local date) */
+  date: string;
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  organizer: string;
+  description: string;
+  capacity: number | null;
+  status: BloodDriveStatus;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface BloodDriveRegistrationDoc {
+  _id?: ObjectId;
+  driveId: ObjectId;
+  userId: string;
+  name: string;
+  bloodGroup: BloodGroup;
+  district: string;
+  upazila: string;
+  createdAt: Date;
+}
+
+export interface ReportDoc {
+  _id?: ObjectId;
+  reporterId: string;
+  reporterName: string;
+  targetType: "donationRequest" | "user";
+  targetId: string;
+  reason: string;
+  details: string;
+  status: ReportStatus;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedAt: Date | null;
   createdAt: Date;
 }
 
@@ -118,6 +195,7 @@ export interface AuthenticatedUser {
   district: string;
   upazila: string;
   isAvailable: boolean;
+  pausedUntil: string | null;
   lastDonationDate: string | null;
   nextEligibleDate: string | null;
 }

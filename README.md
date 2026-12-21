@@ -12,6 +12,7 @@ Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) — a bloo
 - **Contact form, notifications, and audit logs** — validated contact messages, admin contact inbox, per-user notifications with ownership checks, and an admin audit trail of role, status, request, and deletion events.
 - **AI Blood Donation Chatbot** — educational answers about eligibility, preparation, the donation process, and aftercare. Supports Gemini or OpenAI through a lightweight fetch adapter, or a curated FAQ fallback when no key is configured. Every reply includes a medical disclaimer; the API never claims a live AI response unless one was actually produced.
 - **ImageBB avatar uploads** — Multer memory upload with MIME allow-list, magic-byte signature verification, 2 MB size cap, 15-second ImageBB timeout, and a dedicated rate limiter.
+- **Extended engagement & trust features** — request urgency (`normal`/`urgent`/`critical`) and `unitsNeeded` (1–10), donor temporary pause (`pausedUntil`, hidden from search/matching until the date passes), in-app smart-match notifications to compatible active donors on request creation, requester feedback (1–5 stars, unique per request) after a completed donation, donor impact stats (`GET /api/users/me/impact`), response analytics for admin/volunteer (`GET /api/dashboard/analytics`), blood drives with registration (`/api/blood-drives*`), and community reports with admin moderation (`/api/reports`, `/api/admin/reports*`). All new admin mutations are audit-logged.
 
 ## Environment Variables
 
@@ -76,5 +77,9 @@ Admin credentials and `.env` files must never be committed or published.
 - `GET /api/donors/search`, `GET /api/dashboard/summary`, `GET /api/dashboard/donation-trends`
 - `GET /api/funding`, `POST /api/funding/checkout`, `POST /api/funding/stripe/webhook`
 - `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
+- `GET /api/users/me/impact`, `GET /api/dashboard/analytics`
+- `GET /api/donation-requests/:id/feedback`, `POST /api/donation-requests/:id/feedback`
+- `GET/POST /api/blood-drives`, `PATCH /api/blood-drives/:id`, `POST/DELETE /api/blood-drives/:id/register`, `GET /api/blood-drives/:id/registrations`
+- `POST /api/reports`, `GET /api/admin/reports`, `PATCH /api/admin/reports/:id`
 - `GET /api/contact/info`, `POST /api/contact`, `GET /api/contact/messages`, `PATCH /api/contact/messages/:id`
 - `POST /api/chatbot/messages`
