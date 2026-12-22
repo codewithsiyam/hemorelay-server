@@ -28,6 +28,7 @@ Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
 | `MONGODB_URI`, `MONGODB_DB_NAME` | MongoDB Atlas/connection string and database name |
 | `IMGBB_API_KEY` | ImageBB API key for avatar uploads |
 | `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | `none` (curated fallback), `gemini`, or `openai` |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Password-reset email delivery via Resend. Leave the key empty in development to print the reset link in the server log instead; production requires a real key. |
 | `PAYMENT_PROVIDER`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe Checkout configuration (server-only) |
 | `CONTACT_PHONE`, `CONTACT_EMAIL` | Public contact details served by `/api/contact/info` (optional) |
 

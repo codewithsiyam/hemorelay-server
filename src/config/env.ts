@@ -22,6 +22,9 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(["none", "gemini", "openai"]).default("none"),
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
+  // Transactional email (password reset). When empty in development the reset link is logged instead.
+  RESEND_API_KEY: z.string().optional().default(""),
+  EMAIL_FROM: z.string().trim().optional().default(""),
   PAYMENT_PROVIDER: z.enum(["stripe"]).default("stripe"),
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
