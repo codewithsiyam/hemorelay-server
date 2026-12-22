@@ -13,7 +13,8 @@ Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) — a bloo
 - **AI Blood Donation Chatbot** — educational answers about eligibility, preparation, the donation process, and aftercare. Supports Gemini or OpenAI through a lightweight fetch adapter, or a curated FAQ fallback when no key is configured. Every reply includes a medical disclaimer; the API never claims a live AI response unless one was actually produced.
 - **ImageBB avatar uploads** — Multer memory upload with MIME allow-list, magic-byte signature verification, 2 MB size cap, 15-second ImageBB timeout, and a dedicated rate limiter.
 - **Extended engagement & trust features** — request urgency (`normal`/`urgent`/`critical`) and `unitsNeeded` (1–10), donor temporary pause (`pausedUntil`, hidden from search/matching until the date passes), in-app smart-match notifications to compatible active donors on request creation, requester feedback (1–5 stars, unique per request) after a completed donation, donor impact stats (`GET /api/users/me/impact`), response analytics for admin/volunteer (`GET /api/dashboard/analytics`), blood drives with registration (`/api/blood-drives*`), and community reports with admin moderation (`/api/reports`, `/api/admin/reports*`). All new admin mutations are audit-logged.
-- **Private coordination messages** - `GET/POST /api/donation-requests/:id/messages` lets only the requester and the assigned donor exchange messages (max 1000 chars) after a claim; admin/volunteer accounts have read-only moderation access. New messages create a `message_received` in-app notification with a deep link to the request page.
+- **Server-side donation cooldown** - claiming a request is blocked with HTTP 403 while the donor is inside the `DONATION_COOLDOWN_DAYS` (default 120) window after `lastDonationDate`; the error names the eligible date. Smart-matching notifications also skip donors in cooldown, and marking a request `done` records the donor's `lastDonationDate`. Covered by unit tests.
+- **Private coordination messages** - `GET/POST /api/donation-requests/:id/messages` plus the SSE stream `GET /api/donation-requests/:id/messages/stream` let only the requester and the assigned donor exchange messages (max 1000 chars) after a claim; admin/volunteer accounts have read-only moderation access. New messages create a `message_received` in-app notification with a deep link to the request page.
 
 ## Environment Variables
 
@@ -48,6 +49,8 @@ npm run build
 npm test
 ```
 
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, tests, and the build on every push/PR to `main`.
+
 ## Stripe Webhook
 
 Point a Stripe webhook endpoint at `POST https://<api-host>/api/funding/stripe/webhook` with events:
@@ -81,7 +84,7 @@ Admin credentials and `.env` files must never be committed or published.
 - `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
 - `GET /api/users/me/impact`, `GET /api/dashboard/analytics`
 - `GET /api/donation-requests/:id/feedback`, `POST /api/donation-requests/:id/feedback`
-- `GET /api/donation-requests/:id/messages`, `POST /api/donation-requests/:id/messages`
+- `GET /api/donation-requests/:id/messages`, `GET /api/donation-requests/:id/messages/stream` (Server-Sent Events, ~20s connection with auto-reconnect), `POST /api/donation-requests/:id/messages`
 - `GET/POST /api/blood-drives`, `PATCH /api/blood-drives/:id`, `POST/DELETE /api/blood-drives/:id/register`, `GET /api/blood-drives/:id/registrations`
 - `POST /api/reports`, `GET /api/admin/reports`, `PATCH /api/admin/reports/:id`
 - `GET /api/contact/info`, `POST /api/contact`, `GET /api/contact/messages`, `PATCH /api/contact/messages/:id`

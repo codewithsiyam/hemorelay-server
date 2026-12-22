@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { env } from "../../config/env.js";
 import { collections } from "../../database/mongodb.js";
 import { optionalAuth, requireActiveUser, requireAuth } from "../../middlewares/auth.js";
 import { BLOOD_GROUPS, DISTRICTS, isValidDistrictUpazila } from "../../shared/data/bangladesh.js";
@@ -34,6 +35,30 @@ export function todayDhakaDate(now: Date = new Date()): string {
 /** True when a donor profile is paused for today or a future date. */
 export function isPausedOnDate(pausedUntil: string | null | undefined, today: string): boolean {
   return Boolean(pausedUntil && pausedUntil >= today);
+}
+
+/**
+ * Date on which a donor becomes eligible again after a whole-blood donation.
+ * Returns null when the donor has no recorded donation date.
+ */
+export function getCooldownEligibleDate(
+  lastDonationDate: Date | string | null | undefined,
+  cooldownDays: number = env.DONATION_COOLDOWN_DAYS
+): Date | null {
+  if (!lastDonationDate) return null;
+  const donated = new Date(lastDonationDate);
+  if (Number.isNaN(donated.getTime())) return null;
+  return new Date(donated.getTime() + cooldownDays * 24 * 60 * 60 * 1000);
+}
+
+/** True while the donor is still inside the post-donation cooldown window. */
+export function isInDonationCooldown(
+  lastDonationDate: Date | string | null | undefined,
+  now: Date = new Date(),
+  cooldownDays: number = env.DONATION_COOLDOWN_DAYS
+): boolean {
+  const eligible = getCooldownEligibleDate(lastDonationDate, cooldownDays);
+  return Boolean(eligible && eligible.getTime() > now.getTime());
 }
 
 /** Real calendar date in YYYY-MM-DD form. */
@@ -403,6 +428,9 @@ router.post(
       try {
         const compatibleGroups = getCompatibleDonorGroups(doc.bloodGroup);
         const today = todayDhakaDate(now);
+        const cooldownCutoff = new Date(
+          now.getTime() - env.DONATION_COOLDOWN_DAYS * 24 * 60 * 60 * 1000
+        );
         const matchedDonors = await collections
           .users()
           .find(
@@ -414,6 +442,16 @@ router.post(
               district: doc.recipientDistrict,
               pausedUntil: { $not: { $gte: today } },
               $or: [{ id: { $ne: user.id } }, { id: { $exists: false } }],
+              // Do not alert donors who are still inside the post-donation cooldown window.
+              $and: [
+                {
+                  $or: [
+                    { lastDonationDate: null },
+                    { lastDonationDate: { $exists: false } },
+                    { lastDonationDate: { $lte: cooldownCutoff } },
+                  ],
+                },
+              ],
             },
             { projection: { id: 1, _id: 1, email: 1 } }
           )
@@ -607,6 +645,19 @@ router.post(
       }
 
       const now = new Date();
+      // Server-authoritative donor eligibility: block claims during the post-donation cooldown.
+      const donorFilters: Record<string, unknown>[] = [{ id: user.id }];
+      if (ObjectId.isValid(user.id)) donorFilters.push({ _id: new ObjectId(user.id) });
+      const donorProfile = await collections
+        .users()
+        .findOne({ $or: donorFilters }, { projection: { lastDonationDate: 1 } });
+      if (isInDonationCooldown(donorProfile?.lastDonationDate, now)) {
+        const eligibleOn = getCooldownEligibleDate(donorProfile?.lastDonationDate, env.DONATION_COOLDOWN_DAYS)!;
+        throw forbidden(
+          `You are in the ${env.DONATION_COOLDOWN_DAYS}-day post-donation cooldown. You can donate again from ${todayDhakaDate(eligibleOn)}.`
+        );
+      }
+
       const updated = await col.findOneAndUpdate(
         { _id: new ObjectId(id), status: "pending", donorId: null, deletedAt: null },
         {
@@ -933,6 +984,76 @@ router.get(
           canSend: (isRequester || isAssignedDonor) && Boolean(request.donorId),
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/donation-requests/:id/messages/stream (Server-Sent Events; same access rules as GET messages)
+// Each connection stays open for up to ~20s, pushes new messages within ~1.2s, then closes so
+// clients reconnect. Clients also keep a slower poll as a fallback for buffering proxies.
+router.get(
+  "/:id/messages/stream",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      if (!ObjectId.isValid(id)) throw badRequest("Invalid donation request ID");
+
+      const request = await collections
+        .donationRequests()
+        .findOne({ _id: new ObjectId(id), deletedAt: null });
+      if (!request) throw notFound("Donation request not found");
+
+      const user = req.user!;
+      const isRequester = request.requesterId === user.id;
+      const isAssignedDonor = Boolean(request.donorId) && request.donorId === user.id;
+      const isStaff = user.role === "admin" || user.role === "volunteer";
+      if (!isRequester && !isAssignedDonor && !isStaff) {
+        throw forbidden("Only the requester, assigned donor, or staff can view coordination messages");
+      }
+
+      res.status(200);
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
+      res.write("event: ready\ndata: {}\n\n");
+
+      // Small overlap so a message sent just before the stream opened is not lost; client dedupes by id.
+      let lastCreatedAt = new Date(Date.now() - 4000);
+      let closed = false;
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(": ping\n\n");
+      }, 10000);
+      req.on("close", () => {
+        closed = true;
+        clearInterval(heartbeat);
+      });
+
+      const deadline = Date.now() + 20000;
+      while (!closed && !res.writableEnded && Date.now() < deadline) {
+        const fresh = await collections
+          .messages()
+          .find({ requestId: request._id!, createdAt: { $gt: lastCreatedAt } })
+          .sort({ createdAt: 1 })
+          .limit(50)
+          .toArray();
+        for (const doc of fresh) {
+          if (doc.createdAt.getTime() > lastCreatedAt.getTime()) lastCreatedAt = doc.createdAt;
+          if (!res.writableEnded) {
+            res.write(`event: message\ndata: ${JSON.stringify(serializeMessage(doc))}\n\n`);
+          }
+        }
+        if (fresh.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      }
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
     } catch (err) {
       next(err);
     }

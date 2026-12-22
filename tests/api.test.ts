@@ -5,7 +5,9 @@ import { BLOOD_GROUPS, DISTRICTS, isValidDistrictUpazila } from "../src/shared/d
 import { getCompatibleDonorGroups } from "../src/shared/data/bloodCompatibility.js";
 import { isPaymentProviderConfigured } from "../src/modules/funding/funding.routes.js";
 import {
+  getCooldownEligibleDate,
   isAllowedTransition,
+  isInDonationCooldown,
   isNotPastDate,
   isPausedOnDate,
   isValidDateString,
@@ -242,5 +244,24 @@ describe("HEMORELAY API Core Security & Validation", () => {
       .send({ body: "Hello" });
     expect(sendRes.status).toBe(401);
     expect(sendRes.body.success).toBe(false);
+
+    const streamRes = await request(app).get(`/api/donation-requests/${fakeId}/messages/stream`);
+    expect(streamRes.status).toBe(401);
+    expect(streamRes.body.success).toBe(false);
+  });
+
+  it("enforces the post-donation cooldown window for donors", () => {
+    const now = new Date("2026-06-01T12:00:00.000Z");
+    // Donated yesterday: still in cooldown, eligible 120 days later.
+    const eligible = getCooldownEligibleDate(new Date("2026-05-31T12:00:00.000Z"), 120);
+    expect(eligible?.toISOString()).toBe("2026-09-28T12:00:00.000Z");
+    expect(isInDonationCooldown(new Date("2026-05-31T12:00:00.000Z"), now, 120)).toBe(true);
+    // Donated 121 days ago: eligible again.
+    expect(isInDonationCooldown(new Date("2026-02-01T12:00:00.000Z"), now, 120)).toBe(false);
+    // No recorded donation or invalid date: never blocked.
+    expect(isInDonationCooldown(null, now, 120)).toBe(false);
+    expect(isInDonationCooldown(undefined, now, 120)).toBe(false);
+    expect(isInDonationCooldown("not-a-date", now, 120)).toBe(false);
+    expect(getCooldownEligibleDate(null, 120)).toBeNull();
   });
 });
