@@ -12,6 +12,7 @@ import type {
   FundingDoc,
   NotificationDoc,
   ReportDoc,
+  RequestMessageDoc,
 } from "../shared/types/domain.js";
 
 let client: MongoClient | null = null;
@@ -101,6 +102,8 @@ export const collections = {
   bloodDriveRegistrations: (): Collection<BloodDriveRegistrationDoc> =>
     getDb().collection<BloodDriveRegistrationDoc>("bloodDriveRegistrations"),
   reports: (): Collection<ReportDoc> => getDb().collection<ReportDoc>("reports"),
+  messages: (): Collection<RequestMessageDoc> =>
+    getDb().collection<RequestMessageDoc>("requestMessages"),
 };
 
 export async function ensureIndexes(database: Db): Promise<void> {
@@ -125,5 +128,6 @@ export async function ensureIndexes(database: Db): Promise<void> {
     database.collection("bloodDriveRegistrations").createIndex({ userId: 1, createdAt: -1 }),
     database.collection("reports").createIndex({ status: 1, createdAt: -1 }),
     database.collection("reports").createIndex({ targetType: 1, targetId: 1 }),
+    database.collection("requestMessages").createIndex({ requestId: 1, createdAt: 1 }),
   ]);
 }

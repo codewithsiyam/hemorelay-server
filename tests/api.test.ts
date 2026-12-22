@@ -230,4 +230,17 @@ describe("HEMORELAY API Core Security & Validation", () => {
     const inboxRes = await request(app).get("/api/contact/messages");
     expect(inboxRes.status).toBe(401);
   });
+
+  it("protects private request coordination messages behind authentication", async () => {
+    const fakeId = "64b7f0c2a1b2c3d4e5f60718";
+    const listRes = await request(app).get(`/api/donation-requests/${fakeId}/messages`);
+    expect(listRes.status).toBe(401);
+    expect(listRes.body.success).toBe(false);
+
+    const sendRes = await request(app)
+      .post(`/api/donation-requests/${fakeId}/messages`)
+      .send({ body: "Hello" });
+    expect(sendRes.status).toBe(401);
+    expect(sendRes.body.success).toBe(false);
+  });
 });

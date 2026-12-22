@@ -121,7 +121,8 @@ export interface NotificationDoc {
     | "role_updated"
     | "account_status"
     | "request_match"
-    | "feedback_received";
+    | "feedback_received"
+    | "message_received";
   title: string;
   message: string;
   /** Optional in-app destination for this notification (for example a donation request page). */
@@ -137,6 +138,17 @@ export interface FeedbackDoc {
   donorId: string;
   rating: number; // 1-5
   message: string;
+  createdAt: Date;
+}
+
+/** Private coordination message between a request's requester and its assigned donor. */
+export interface RequestMessageDoc {
+  _id?: ObjectId;
+  requestId: ObjectId;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  body: string;
   createdAt: Date;
 }
 

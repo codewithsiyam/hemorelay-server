@@ -17,6 +17,7 @@ import type {
   DonationRequestDoc,
   DonationStatus,
   FeedbackDoc,
+  RequestMessageDoc,
   RequestUrgency,
 } from "../../shared/types/domain.js";
 
@@ -107,6 +108,24 @@ const updateStatusSchema = z
     reason: z.string().trim().max(300).optional(),
   })
   .strict();
+
+const messageSchema = z
+  .object({
+    body: z.string().trim().min(1, "Write a message first").max(1000, "Message is too long"),
+  })
+  .strict();
+
+function serializeMessage(doc: RequestMessageDoc) {
+  return {
+    id: doc._id?.toString() ?? "",
+    requestId: doc.requestId.toString(),
+    senderId: doc.senderId,
+    senderName: doc.senderName,
+    senderRole: doc.senderRole,
+    body: doc.body,
+    createdAt: doc.createdAt,
+  };
+}
 
 /**
  * Allowed status changes enforced after RBAC checks.
@@ -871,6 +890,110 @@ router.post(
           },
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/donation-requests/:id/messages (requester, assigned donor; staff read-only moderation)
+router.get(
+  "/:id/messages",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      if (!ObjectId.isValid(id)) throw badRequest("Invalid donation request ID");
+
+      const request = await collections
+        .donationRequests()
+        .findOne({ _id: new ObjectId(id), deletedAt: null });
+      if (!request) throw notFound("Donation request not found");
+
+      const user = req.user!;
+      const isRequester = request.requesterId === user.id;
+      const isAssignedDonor = Boolean(request.donorId) && request.donorId === user.id;
+      const isStaff = user.role === "admin" || user.role === "volunteer";
+      if (!isRequester && !isAssignedDonor && !isStaff) {
+        throw forbidden("Only the requester, assigned donor, or staff can view coordination messages");
+      }
+
+      const messages = await collections
+        .messages()
+        .find({ requestId: request._id! })
+        .sort({ createdAt: 1 })
+        .limit(300)
+        .toArray();
+
+      res.json({
+        success: true,
+        data: {
+          messages: messages.map(serializeMessage),
+          canSend: (isRequester || isAssignedDonor) && Boolean(request.donorId),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/donation-requests/:id/messages (requester or assigned donor only)
+router.post(
+  "/:id/messages",
+  requireAuth,
+  requireActiveUser,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      if (!ObjectId.isValid(id)) throw badRequest("Invalid donation request ID");
+      const parsed = messageSchema.parse(req.body);
+
+      const request = await collections
+        .donationRequests()
+        .findOne({ _id: new ObjectId(id), deletedAt: null });
+      if (!request) throw notFound("Donation request not found");
+
+      const user = req.user!;
+      const isRequester = request.requesterId === user.id;
+      const isAssignedDonor = Boolean(request.donorId) && request.donorId === user.id;
+      if (!isRequester && !isAssignedDonor) {
+        throw forbidden("Only the requester and the assigned donor can send messages");
+      }
+      if (!request.donorId) {
+        throw conflict("Coordination messages open once a donor claims this request");
+      }
+      if (request.status !== "inprogress" && request.status !== "done") {
+        throw conflict("Messaging is closed for this request");
+      }
+
+      const recipientId = isRequester ? request.donorId : request.requesterId;
+      const now = new Date();
+      const doc: RequestMessageDoc = {
+        requestId: request._id!,
+        senderId: user.id,
+        senderName: user.name,
+        senderRole: user.role,
+        body: parsed.body,
+        createdAt: now,
+      };
+      const inserted = await collections.messages().insertOne(doc);
+      doc._id = inserted.insertedId;
+
+      if (recipientId && recipientId !== user.id) {
+        await collections.notifications().insertOne({
+          userId: recipientId,
+          type: "message_received",
+          title: `New message from ${user.name}`,
+          message: `${parsed.body.slice(0, 160)}${parsed.body.length > 160 ? "…" : ""}`,
+          link: `/donation-requests/${request._id!.toString()}`,
+          readAt: null,
+          createdAt: now,
+        });
+      }
+
+      res.status(201).json({ success: true, data: { message: serializeMessage(doc) } });
     } catch (err) {
       next(err);
     }
