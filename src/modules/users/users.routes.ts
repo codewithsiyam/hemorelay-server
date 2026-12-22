@@ -3,7 +3,7 @@ import { ObjectId } from "mongodb";
 import multer from "multer";
 import { z } from "zod";
 import { env } from "../../config/env.js";
-import { collections } from "../../database/mongodb.js";
+import { collections, getDb } from "../../database/mongodb.js";
 import { requireActiveUser, requireAuth, requireRoles } from "../../middlewares/auth.js";
 import { uploadRateLimiter } from "../../middlewares/rateLimiter.js";
 import { BLOOD_GROUPS, isValidDistrictUpazila } from "../../shared/data/bangladesh.js";
@@ -445,6 +445,66 @@ router.patch(
 
       const updated = await users.findOne(buildUserIdFilter(targetId));
       res.json({ success: true, data: updated ? serializeUser(updated) : null });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// DELETE /api/admin/users/:id — permanently remove a user account (admin only).
+// Guards: never yourself, never the last active administrator. Auth sessions,
+// linked login accounts, notifications and blood-drive registrations are removed
+// together; donation request history stays intact for audit purposes.
+router.delete(
+  "/admin/users/:id",
+  requireAuth,
+  requireRoles("admin"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const targetId = String(req.params.id);
+      const actor = req.user!;
+      const users = collections.users();
+      const target = await users.findOne(buildUserIdFilter(targetId));
+      if (!target) throw notFound("Target user not found");
+
+      const resolvedId = target.id ?? target._id?.toString() ?? targetId;
+      if (resolvedId === actor.id || targetId === actor.id) {
+        throw conflict("Administrators cannot delete their own account");
+      }
+      if (target.role === "admin") {
+        const activeAdmins = await users.countDocuments({ role: "admin", status: "active" });
+        if (activeAdmins <= 1) {
+          throw conflict("Cannot delete the last active administrator");
+        }
+      }
+
+      const userIdFilter = {
+        $or: [{ userId: resolvedId }, { userId: targetId }],
+      };
+      await users.deleteOne(buildUserIdFilter(targetId));
+      await Promise.all([
+        getDb().collection("session").deleteMany(userIdFilter),
+        getDb().collection("account").deleteMany(userIdFilter),
+        collections.notifications().deleteMany(userIdFilter),
+        collections.bloodDriveRegistrations().deleteMany(userIdFilter),
+      ]);
+
+      await collections.auditLogs().insertOne({
+        actorId: actor.id,
+        actorRole: actor.role,
+        action: "USER_DELETED",
+        targetType: "user",
+        targetId: resolvedId,
+        changes: {
+          name: target.name,
+          email: target.email,
+          previousRole: target.role,
+          previousStatus: target.status,
+        },
+        createdAt: new Date(),
+      });
+
+      res.json({ success: true, data: { id: resolvedId, deleted: true } });
     } catch (err) {
       next(err);
     }

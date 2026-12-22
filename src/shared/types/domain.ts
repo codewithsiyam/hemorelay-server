@@ -124,6 +124,8 @@ export interface NotificationDoc {
     | "feedback_received";
   title: string;
   message: string;
+  /** Optional in-app destination for this notification (for example a donation request page). */
+  link?: string | null;
   readAt: Date | null;
   createdAt: Date;
 }

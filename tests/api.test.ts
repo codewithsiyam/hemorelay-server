@@ -187,6 +187,11 @@ describe("HEMORELAY API Core Security & Validation", () => {
 
     const impactRes = await request(app).get("/api/users/me/impact");
     expect(impactRes.status).toBe(401);
+
+    const deleteUserRes = await request(app).delete(
+      "/api/admin/users/507f1f77bcf86cd799439011"
+    );
+    expect(deleteUserRes.status).toBe(401);
   });
 
   it("parses pagination integers safely and rejects Infinity/float injection", () => {

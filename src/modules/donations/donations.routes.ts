@@ -420,6 +420,7 @@ router.post(
               type: "request_match" as const,
               title: `${urgencyLabel} ${doc.bloodGroup} blood request near you`,
               message: `${doc.requesterName} needs ${doc.unitsNeeded ?? 1} unit(s) for ${doc.recipientName} at ${doc.hospitalName}, ${doc.recipientUpazila}, ${doc.recipientDistrict} on ${doc.donationDate} at ${doc.donationTime}.`,
+              link: `/donation-requests/${result.insertedId.toString()}`,
               readAt: null,
               createdAt: now,
             }))
@@ -620,6 +621,7 @@ router.post(
         type: "request_claimed",
         title: "Donor Claimed Your Request",
         message: `${user.name} (${user.bloodGroup}) has accepted your blood donation request for ${updated.recipientName}.`,
+        link: `/donation-requests/${updated._id!.toString()}`,
         readAt: null,
         createdAt: now,
       });
@@ -733,6 +735,7 @@ router.patch(
             type: "status_updated" as const,
             title: `Request Marked ${nextStatus.toUpperCase()}`,
             message: `Blood donation request for ${existing.recipientName} was updated from ${currentStatus} to ${nextStatus}.`,
+            link: `/donation-requests/${id}`,
             readAt: null,
             createdAt: now,
           }))
@@ -850,6 +853,7 @@ router.post(
         message: `${request.requesterName} rated your donation for ${request.recipientName} ${feedback.rating}/5${
           feedback.message ? `: “${feedback.message.slice(0, 160)}”` : "."
         }`,
+        link: `/donation-requests/${request._id!.toString()}`,
         readAt: null,
         createdAt: now,
       });

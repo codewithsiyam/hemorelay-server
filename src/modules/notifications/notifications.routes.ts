@@ -29,6 +29,7 @@ router.get(
             type: n.type,
             title: n.title,
             message: n.message,
+            link: n.link ?? null,
             readAt: n.readAt,
             createdAt: n.createdAt,
           })),
