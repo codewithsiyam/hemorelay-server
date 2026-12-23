@@ -1,6 +1,12 @@
 # HEMORELAY Server
 
-Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) — a blood donation request and donor coordination platform for Bangladesh. Built with Express.js, TypeScript (strict), the official MongoDB Node.js driver, Better Auth (MongoDB adapter + JWT/JWKS plugin), Zod, Multer, Pino, Helmet, and Stripe Checkout.
+Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) - a blood donation request and donor coordination platform for Bangladesh.
+
+- **Live API URL:** https://hemorelay-server.vercel.app
+- **Client URL:** https://hemorelay.vercel.app
+- **Repository:** https://github.com/codewithsiyam/hemorelay-server
+
+Built with Express.js, TypeScript (strict), the official MongoDB Node.js driver, Better Auth (MongoDB adapter + JWT/JWKS plugin), Zod, Multer, Pino, Helmet, and Stripe Checkout.
 
 ## Key Features
 
@@ -15,6 +21,11 @@ Backend API for **HEMORELAY** (*Connecting Donors. Delivering Hope.*) — a bloo
 - **Extended engagement & trust features** — request urgency (`normal`/`urgent`/`critical`) and `unitsNeeded` (1–10), donor temporary pause (`pausedUntil`, hidden from search/matching until the date passes), in-app smart-match notifications to compatible active donors on request creation, requester feedback (1–5 stars, unique per request) after a completed donation, donor impact stats (`GET /api/users/me/impact`), response analytics for admin/volunteer (`GET /api/dashboard/analytics`), blood drives with registration (`/api/blood-drives*`), and community reports with admin moderation (`/api/reports`, `/api/admin/reports*`). All new admin mutations are audit-logged.
 - **Server-side donation cooldown** - claiming a request is blocked with HTTP 403 while the donor is inside the `DONATION_COOLDOWN_DAYS` (default 120) window after `lastDonationDate`; the error names the eligible date. Smart-matching notifications also skip donors in cooldown, and marking a request `done` records the donor's `lastDonationDate`. Covered by unit tests.
 - **Private coordination messages** - `GET/POST /api/donation-requests/:id/messages` plus the SSE stream `GET /api/donation-requests/:id/messages/stream` let only the requester and the assigned donor exchange messages (max 1000 chars) after a claim; admin/volunteer accounts have read-only moderation access. New messages create a `message_received` in-app notification with a deep link to the request page.
+
+## Key npm packages
+
+- Runtime: `express`, `mongodb`, `better-auth`, `@better-auth/mongo-adapter`, `jose`, `zod`, `stripe`, `cors`, `helmet`, `express-rate-limit`, `multer`, `pino`, `pino-http`, `dotenv`.
+- Development: `typescript`, `tsx`, `vitest`, `supertest`, `@types/node`, `@types/express`, `@types/cors`, `@types/multer`, `@types/supertest`.
 
 ## Environment Variables
 
