@@ -3,6 +3,11 @@ import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { jwt } from "better-auth/plugins";
 import { env } from "../../config/env.js";
 import { getDb } from "../../database/mongodb.js";
+import {
+  assertValidAuthProfileFields,
+  syncAvatarFields,
+  type ExistingAuthProfile,
+} from "./profile-validation.js";
 
 function escapeHtml(value: string): string {
   return value
@@ -149,6 +154,31 @@ export function createAuth() {
           required: false,
           defaultValue: true,
           input: true,
+        },
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            assertValidAuthProfileFields(user);
+            return { data: syncAvatarFields(user) };
+          },
+        },
+        update: {
+          before: async (data, context) => {
+            const sessionUser = (
+              context as
+                | {
+                    context?: {
+                      session?: { user?: ExistingAuthProfile & { id?: string } } | null;
+                    };
+                  }
+                | null
+            )?.context?.session?.user;
+            assertValidAuthProfileFields(data, sessionUser);
+            return { data: syncAvatarFields(data) };
+          },
         },
       },
     },

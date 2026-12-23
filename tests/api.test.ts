@@ -17,6 +17,11 @@ import {
 } from "../src/modules/donations/donations.routes.js";
 import { parsePositiveInt } from "../src/shared/utils/http.js";
 import type { DonationRequestDoc } from "../src/shared/types/domain.js";
+import {
+  assertValidAuthProfileFields,
+  isValidAvatarValue,
+  syncAvatarFields,
+} from "../src/modules/auth/profile-validation.js";
 
 const app = createApp();
 
@@ -248,6 +253,58 @@ describe("HEMORELAY API Core Security & Validation", () => {
     const streamRes = await request(app).get(`/api/donation-requests/${fakeId}/messages/stream`);
     expect(streamRes.status).toBe(401);
     expect(streamRes.body.success).toBe(false);
+  });
+
+  it("validates Better Auth registration/profile custom fields server-side", () => {
+    expect(isValidAvatarValue("")).toBe(true);
+    expect(isValidAvatarValue("https://i.ibb.co/abc/avatar.png")).toBe(true);
+    expect(isValidAvatarValue("http://example.com/avatar.png")).toBe(true);
+    expect(isValidAvatarValue("javascript:alert(1)")).toBe(false);
+    expect(isValidAvatarValue("data:image/svg+xml;base64,PHN2Zz4=")).toBe(false);
+
+    expect(() =>
+      assertValidAuthProfileFields({
+        bloodGroup: "O+",
+        district: "Dhaka",
+        upazila: "Savar",
+        avatar: "https://i.ibb.co/abc/avatar.png",
+        image: "https://i.ibb.co/abc/avatar.png",
+        isAvailable: true,
+      })
+    ).not.toThrow();
+
+    expect(() => assertValidAuthProfileFields({ bloodGroup: "ZZ+" })).toThrow(
+      "Select a valid blood group"
+    );
+    expect(() => assertValidAuthProfileFields({ district: "Mars" })).toThrow(
+      "Select a valid Bangladesh district"
+    );
+    expect(() => assertValidAuthProfileFields({ upazila: "Nowhere" })).toThrow(
+      "Select a valid Bangladesh upazila"
+    );
+    expect(() =>
+      assertValidAuthProfileFields({ district: "Dhaka", upazila: "Teknaf" })
+    ).toThrow("Selected upazila does not belong to the selected district");
+    expect(() =>
+      assertValidAuthProfileFields({ district: "Chattogram" }, { district: "Dhaka", upazila: "Savar" })
+    ).toThrow("Selected upazila does not belong to the selected district");
+    expect(() =>
+      assertValidAuthProfileFields({ avatar: "javascript:alert(1)" })
+    ).toThrow("Avatar URL must use http or https");
+    expect(() =>
+      assertValidAuthProfileFields({ image: "javascript:alert(1)" })
+    ).toThrow("Avatar URL must use http or https");
+    expect(() => assertValidAuthProfileFields({ isAvailable: "yes" })).toThrow(
+      "isAvailable must be a boolean"
+    );
+
+    expect(
+      syncAvatarFields({ image: "https://i.ibb.co/new/avatar.png" })
+    ).toEqual({
+      image: "https://i.ibb.co/new/avatar.png",
+      avatar: "https://i.ibb.co/new/avatar.png",
+    });
+    expect(syncAvatarFields({ avatar: "" })).toEqual({ avatar: "", image: "" });
   });
 
   it("enforces the post-donation cooldown window for donors", () => {
